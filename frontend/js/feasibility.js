@@ -41,8 +41,10 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 
-    loadFeasibilityAnalysis(getCurrentLocation());
-    window.addEventListener("locationUpdated", (e) => loadFeasibilityAnalysis(e.detail));
+    loadFeasibilityAnalysis(getCurrentLocation(), false);
+    window.addEventListener("locationUpdated", (e) => {
+        loadFeasibilityAnalysis(e.detail, Boolean(e.detail && e.detail._isUserSearch));
+    });
 });
 
 function getEnteredCapacity() {
@@ -94,11 +96,12 @@ function scaleFeasibilityData(data, newLoadKw) {
     return scaled;
 }
 
-async function loadFeasibilityAnalysis(loc) {
+async function loadFeasibilityAnalysis(loc, shouldSave = false) {
     const industry = document.getElementById("industry-select").value || "Light Manufacturing";
     const capVal = getEnteredCapacity();
     localStorage.setItem("solar_feasibility_prefs", JSON.stringify({ industry, connected_load_kw: capVal }));
     const capParam = capVal ? `&connected_load_kw=${encodeURIComponent(capVal)}` : "";
+    const saveParam = `&save=${shouldSave ? "1" : "0"}`;
 
     if (!baseData) {
         showPageLoading("Calculating solar sizing, savings, and payback...");
@@ -108,7 +111,7 @@ async function loadFeasibilityAnalysis(loc) {
     activeController = new AbortController();
 
     try {
-        const url = `/api/feasibility?${buildLocationQuery(loc)}&industry=${encodeURIComponent(industry)}${capParam}`;
+        const url = `/api/feasibility?${buildLocationQuery(loc)}&industry=${encodeURIComponent(industry)}${capParam}${saveParam}`;
         const json = await fetchJson(url, { signal: activeController.signal });
         if (json.status !== "success") return;
 

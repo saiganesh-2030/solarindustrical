@@ -50,6 +50,10 @@ except Exception as e:
     print(f"[Startup Notice] ML model preload skipped: {e}")
 
 
+def _should_save(save):
+    return str(save or "0").strip().lower() in {"1", "true", "yes"}
+
+
 @app.get("/api/location")
 def api_location(lat: Optional[str] = None, lon: Optional[str] = None, search: Optional[str] = None):
     try:
@@ -76,17 +80,17 @@ def api_location(lat: Optional[str] = None, lon: Optional[str] = None, search: O
 
 
 @app.get("/api/weather")
-def api_weather(lat: float = 17.3850, lon: float = 78.4867, city: str = "Hyderabad", state: str = "Telangana"):
+def api_weather(lat: float = 17.3850, lon: float = 78.4867, city: str = "Hyderabad", state: str = "Telangana", save: str = "0"):
     try:
-        return {"status": "success", "data": fetch_weather(lat, lon, city, state)}
+        return {"status": "success", "data": fetch_weather(lat, lon, city, state, log_to_db=_should_save(save))}
     except Exception as e:
         return JSONResponse({"status": "error", "message": str(e), "source_label": "Data unavailable"}, status_code=500)
 
 
 @app.get("/api/solar-potential")
-def api_solar_potential(lat: float = 17.3850, lon: float = 78.4867):
+def api_solar_potential(lat: float = 17.3850, lon: float = 78.4867, save: str = "0"):
     try:
-        return {"status": "success", "data": fetch_solar_potential(lat, lon)}
+        return {"status": "success", "data": fetch_solar_potential(lat, lon, log_to_db=_should_save(save))}
     except Exception as e:
         return JSONResponse({"status": "error", "message": str(e), "source_label": "Data unavailable"}, status_code=500)
 
@@ -98,6 +102,7 @@ def api_prediction(
     city: str = "Hyderabad",
     state: str = "Telangana",
     capacity: float = 100.0,
+    save: str = "0",
 ):
     try:
         weather_res = fetch_weather(lat, lon, city, state, log_to_db=False)
@@ -105,14 +110,15 @@ def api_prediction(
         total_24h = round(sum(p["predicted_kw"] for p in predictions[:24]), 2)
         total_48h = round(sum(p["predicted_kw"] for p in predictions), 2)
 
-        insert_row("prediction_logs", {
-            "endpoint": "/api/prediction",
-            "latitude": lat,
-            "longitude": lon,
-            "capacity_kw": capacity,
-            "predicted_value": total_24h,
-            "details": f"{city}, {state} | 48h total: {total_48h} kWh",
-        })
+        if _should_save(save):
+            insert_row("prediction_logs", {
+                "endpoint": "/api/prediction",
+                "latitude": lat,
+                "longitude": lon,
+                "capacity_kw": capacity,
+                "predicted_value": total_24h,
+                "details": f"{city}, {state} | 48h total: {total_48h} kWh",
+            })
 
         return {
             "status": "success",
@@ -134,13 +140,16 @@ def api_feasibility(
     industry: str = "Light Manufacturing",
     connected_load_kw: Optional[str] = None,
     capacity: Optional[str] = None,
+    save: str = "0",
 ):
     try:
         load_param = connected_load_kw or capacity
         custom_load = float(load_param) if load_param not in (None, "", "null", "undefined") else None
         location_info = {"latitude": lat, "longitude": lon, "city": city, "state": state}
         weather_res = fetch_weather(lat, lon, city, state, log_to_db=False)
-        analysis = run_feasibility_analysis(location_info, weather_res, industry, connected_load_kw=custom_load)
+        analysis = run_feasibility_analysis(
+            location_info, weather_res, industry, connected_load_kw=custom_load, log_to_db=_should_save(save)
+        )
         return {"status": "success", "data": analysis}
     except Exception as e:
         return JSONResponse({"status": "error", "message": str(e), "source_label": "Data unavailable"}, status_code=500)
@@ -190,13 +199,13 @@ def api_single_predict(
     minute: int = 0,
     capacity_kw: float = 100.0,
     module_temp: Optional[str] = None,
-    save: str = "1",
+    save: str = "0",
 ):
     try:
         h, m = parse_time_str(time_str, hour, minute)
         result = predict_single_point(ambient_temp, irradiation, h, m, capacity_kw, module_temp)
 
-        if save.strip().lower() not in {"0", "false", "no"}:
+        if _should_save(save):
             insert_row("prediction_logs", {
                 "endpoint": "/api/single-predict",
                 "capacity_kw": capacity_kw,

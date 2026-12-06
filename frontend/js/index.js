@@ -3,7 +3,7 @@
 let forecastChart = null;
 let deviationChart = null;
 const manualModTemp = { demo: false, dev: false };
-let demoSaveTimer = null;
+let demoPreviewTimer = null;
 
 const DEVIATION_PRESETS = {
     normal: { time: "12:30", irrad: "780", temp: "34.0", actual: "18200" },
@@ -22,29 +22,29 @@ document.addEventListener("DOMContentLoaded", async () => {
     syncAutoModTemp("dev", true);
 
     const loc = await detectLocationAutomatically();
-    await loadDashboardData(loc);
+    await loadDashboardData(loc, false);
 
     window.addEventListener("locationUpdated", (e) => {
-        loadDashboardData(e.detail);
+        loadDashboardData(e.detail, Boolean(e.detail && e.detail._isUserSearch));
     });
 });
 
-async function loadDashboardData(loc) {
+async function loadDashboardData(loc, shouldSave = false) {
     showPageLoading("Loading live weather, forecast, and feasibility summary...");
 
-    // Tier 1: load primary above-the-fold cards first.
+    // Tier 1: load primary above-the-fold cards first. Save to MySQL only on user area search.
     const tier1 = await Promise.allSettled([
-        fetchWeatherAndSuitability(loc),
-        fetchSolarSunHours(loc),
-        fetchPredictionData(loc),
-        fetchFeasibilitySummary(loc)
+        fetchWeatherAndSuitability(loc, shouldSave),
+        fetchSolarSunHours(loc, shouldSave),
+        fetchPredictionData(loc, false, shouldSave),
+        fetchFeasibilitySummary(loc, shouldSave)
     ]);
 
     const anyOk = tier1.some((r) => r.status === "fulfilled" && r.value === true);
     if (anyOk) {
         hidePageStatus();
     } else {
-        showPageError("Could not reach the solar server right now. It may still be waking up.", () => loadDashboardData(loc));
+        showPageError("Could not reach the solar server right now. It may still be waking up.", () => loadDashboardData(loc, shouldSave));
     }
 
     // Tier 2: load charts, deviation check, and saved history right after main cards.
@@ -56,9 +56,9 @@ async function loadDashboardData(loc) {
 }
 
 // 1. Live Site Weather and Suitability Score
-async function fetchWeatherAndSuitability(loc) {
+async function fetchWeatherAndSuitability(loc, shouldSave = false) {
     try {
-        const json = await fetchJson(`/api/weather?${buildLocationQuery(loc)}`);
+        const json = await fetchJson(`/api/weather?${buildLocationQuery(loc)}&save=${shouldSave ? "1" : "0"}`);
         if (json.status !== "success") return false;
 
         const curr = json.data.current;
@@ -92,9 +92,9 @@ async function fetchWeatherAndSuitability(loc) {
 }
 
 // 1b. NASA POWER Monthly Peak Sun Hours Average
-async function fetchSolarSunHours(loc) {
+async function fetchSolarSunHours(loc, shouldSave = false) {
     try {
-        const json = await fetchJson(`/api/solar-potential?lat=${loc.latitude}&lon=${loc.longitude}`);
+        const json = await fetchJson(`/api/solar-potential?lat=${loc.latitude}&lon=${loc.longitude}&save=${shouldSave ? "1" : "0"}`);
         if (json.status === "success" && json.data) {
             document.getElementById("weather-psh").textContent = `Avg Sun: ${json.data.annual_average_peak_sun_hours} PSH`;
             return true;
@@ -107,12 +107,12 @@ async function fetchSolarSunHours(loc) {
 }
 
 // 2. Next 24-Hour ML Solar Generation Forecast
-async function fetchPredictionData(loc, refreshHistory = false) {
+async function fetchPredictionData(loc, refreshHistory = false, shouldSave = false) {
     const capSelect = document.getElementById("forecast-capacity-select");
     const cap = capSelect ? capSelect.value : 100;
 
     try {
-        const json = await fetchJson(`/api/prediction?${buildLocationQuery(loc)}&capacity=${cap}`);
+        const json = await fetchJson(`/api/prediction?${buildLocationQuery(loc)}&capacity=${cap}&save=${shouldSave ? "1" : "0"}`);
         if (json.status !== "success") return false;
 
         document.getElementById("pred-source-tag").innerHTML = renderSourceTag(json.source_label);
@@ -180,9 +180,9 @@ function renderForecastChart(hourlyData) {
 }
 
 // 3. Solar Feasibility Summary Card
-async function fetchFeasibilitySummary(loc) {
+async function fetchFeasibilitySummary(loc, shouldSave = false) {
     try {
-        const json = await fetchJson(`/api/feasibility?${buildLocationQuery(loc)}`);
+        const json = await fetchJson(`/api/feasibility?${buildLocationQuery(loc)}&save=${shouldSave ? "1" : "0"}`);
         if (json.status !== "success") return false;
 
         const rec = json.data.recommendation;
@@ -245,16 +245,15 @@ function syncAutoModTemp(prefix, force) {
     if (modInput) modInput.value = estimatePanelTemp(temp, irrad, isNight);
 }
 
-function scheduleDemoSave() {
-    runSinglePointDemo(false);
-    clearTimeout(demoSaveTimer);
-    demoSaveTimer = setTimeout(() => runSinglePointDemo(true), 600);
+function scheduleDemoPreview() {
+    clearTimeout(demoPreviewTimer);
+    demoPreviewTimer = setTimeout(() => runSinglePointDemo(false), 250);
 }
 
-function onAmbientOrIrradChange(debouncedSave = false) {
+function onAmbientOrIrradChange(debouncedPreview = false) {
     syncAutoModTemp("demo", false);
-    if (debouncedSave) {
-        scheduleDemoSave();
+    if (debouncedPreview) {
+        scheduleDemoPreview();
     } else {
         runSinglePointDemo(false);
     }
@@ -262,37 +261,37 @@ function onAmbientOrIrradChange(debouncedSave = false) {
 
 function onManualModTemp(prefix) {
     setModTempBadge(prefix, true);
-    if (prefix === "demo") scheduleDemoSave();
+    if (prefix === "demo") scheduleDemoPreview();
     else runDeviationCheck();
 }
 
 function resetAutoModTemp(prefix) {
-    if (prefix === "demo") clearTimeout(demoSaveTimer);
+    if (prefix === "demo") clearTimeout(demoPreviewTimer);
     setModTempBadge(prefix, false);
     syncAutoModTemp(prefix, true);
-    if (prefix === "demo") runSinglePointDemo(true);
+    if (prefix === "demo") runSinglePointDemo(false);
     else runDeviationCheck();
 }
 
 function onTimeChange() {
-    clearTimeout(demoSaveTimer);
+    clearTimeout(demoPreviewTimer);
     if (isNightTime(document.getElementById("demo-time").value)) {
         document.getElementById("demo-irrad").value = 0;
     }
     syncAutoModTemp("demo", false);
-    runSinglePointDemo(true);
+    runSinglePointDemo(false);
 }
 
 function setDemoPreset(temp, irrad, time) {
-    clearTimeout(demoSaveTimer);
+    clearTimeout(demoPreviewTimer);
     document.getElementById("demo-temp").value = temp;
     document.getElementById("demo-irrad").value = irrad;
     document.getElementById("demo-time").value = time;
     resetAutoModTemp("demo");
 }
 
-async function runSinglePointDemo(shouldSave = true) {
-    if (shouldSave) clearTimeout(demoSaveTimer);
+async function runSinglePointDemo(shouldSave = false) {
+    if (shouldSave) clearTimeout(demoPreviewTimer);
     const temp = parseFloat(document.getElementById("demo-temp").value) || 30.0;
     let irrad = parseFloat(document.getElementById("demo-irrad").value);
     if (isNaN(irrad) || irrad < 0) irrad = 0.0;

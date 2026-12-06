@@ -245,7 +245,7 @@ def _build_comparison_option(name, grid_annual_cost, eval_row):
     }
 
 
-def run_feasibility_analysis(location_info, weather_data=None, industry_type=None, connected_load_kw=None):
+def run_feasibility_analysis(location_info, weather_data=None, industry_type=None, connected_load_kw=None, log_to_db=False):
     lat = float(location_info.get("latitude", 17.3850))
     lon = float(location_info.get("longitude", 78.4867))
     location_name = location_info.get("city", "Detected Location")
@@ -316,24 +316,25 @@ def run_feasibility_analysis(location_info, weather_data=None, industry_type=Non
     else:
         confidence, confidence_reason = "Medium", "SERC industrial tariff schedule combined with regional benchmark solar radiation."
 
-    insert_row("energy_analysis", {
-        "location": location_name[:150],
-        "state": state_name[:100],
-        "industry_type": industry["industry_type"][:100],
-        "estimated_daily_demand_kwh": daily_demand_kwh,
-        "recommended_capacity_kw": 0.0 if is_grid_only else chosen_solar["capacity_kw"],
-        "annual_solar_generation_kwh": 0.0 if is_grid_only else chosen_solar["annual_generation_kwh"],
-        "grid_cost": grid_annual_cost,
-        "hybrid_cost": hybrid_option["annual_cost"],
-        "solar_cost": 0.0 if is_grid_only else chosen_solar["installation_cost"],
-        "annual_savings": 0.0 if is_grid_only else chosen_solar["annual_savings"],
-        "installation_cost": 0.0 if is_grid_only else chosen_solar["installation_cost"],
-        "roi_percent": 0.0 if is_grid_only else chosen_solar["roi_percent"],
-        "payback_years": 0.0 if is_grid_only else min(99.9, chosen_solar["payback_years"]),
-        "recommendation": recommendation,
-        "confidence": confidence,
-        "created_at": datetime.now(),
-    })
+    if log_to_db:
+        insert_row("energy_analysis", {
+            "location": location_name[:150],
+            "state": state_name[:100],
+            "industry_type": industry["industry_type"][:100],
+            "estimated_daily_demand_kwh": daily_demand_kwh,
+            "recommended_capacity_kw": 0.0 if is_grid_only else chosen_solar["capacity_kw"],
+            "annual_solar_generation_kwh": 0.0 if is_grid_only else chosen_solar["annual_generation_kwh"],
+            "grid_cost": grid_annual_cost,
+            "hybrid_cost": hybrid_option["annual_cost"],
+            "solar_cost": 0.0 if is_grid_only else chosen_solar["installation_cost"],
+            "annual_savings": 0.0 if is_grid_only else chosen_solar["annual_savings"],
+            "installation_cost": 0.0 if is_grid_only else chosen_solar["installation_cost"],
+            "roi_percent": 0.0 if is_grid_only else chosen_solar["roi_percent"],
+            "payback_years": 0.0 if is_grid_only else min(99.9, chosen_solar["payback_years"]),
+            "recommendation": recommendation,
+            "confidence": confidence,
+            "created_at": datetime.now(),
+        })
 
     return {
         "inputs": {

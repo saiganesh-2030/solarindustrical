@@ -110,7 +110,7 @@
                 </div>
                 <div style="display: flex; align-items: center; gap: 0.5rem; font-size: 0.8rem; color: var(--text-secondary);">
                     <label for="forecast-capacity-select" style="font-weight: 600;">System Size:</label>
-                    <select id="forecast-capacity-select" class="form-control" style="padding: 0.2rem 0.5rem; font-size: 0.8rem; width: auto;" onchange="fetchPredictionData(getCurrentLocation(), true)">
+                    <select id="forecast-capacity-select" class="form-control" style="padding: 0.2rem 0.5rem; font-size: 0.8rem; width: auto;" onchange="fetchPredictionData(getCurrentLocation(), false, false)">
                         <option value="25">25 kW</option>
                         <option value="50">50 kW</option>
                         <option value="100" selected>100 kW</option>
@@ -162,7 +162,7 @@
                 </div>
                 <div>
                     <label for="demo-capacity" class="field-label">System Capacity (kW)</label>
-                    <input type="number" id="demo-capacity" class="form-control" value="100" step="10" min="10" max="2000" oninput="scheduleDemoSave()">
+                    <input type="number" id="demo-capacity" class="form-control" value="100" step="10" min="10" max="2000" oninput="scheduleDemoPreview()">
                 </div>
                 <div>
                     <button class="btn-primary" style="width: 100%; height: 38px;" onclick="runSinglePointDemo(true)">
@@ -338,7 +338,7 @@
         Industrial Solar Power Prediction and Energy Feasibility System
     </footer>
 
-    <script src="js/common.js?v=5.1" defer></script>
-    <script src="js/index.js?v=5.1" defer></script>
+    <script src="js/common.js?v=5.2" defer></script>
+    <script src="js/index.js?v=5.2" defer></script>
 </body>
 </html>

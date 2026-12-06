@@ -224,7 +224,27 @@ def _build_fallback_weather(latitude, longitude, location_name, state_name):
     }
 
 
-def _load_weather_from_network_or_fallback(latitude, longitude, location_name, state_name, log_to_db):
+def _save_weather_record(result, location_name, state_name):
+    curr = result.get("current", {})
+    if curr.get("source") == "Cached Database Record":
+        return
+    insert_row("weather_records", {
+        "location": location_name[:150],
+        "state": state_name[:100],
+        "latitude": result.get("latitude", 0.0),
+        "longitude": result.get("longitude", 0.0),
+        "temperature": curr.get("temperature", 30.0),
+        "humidity": curr.get("humidity", 50.0),
+        "cloud_cover": curr.get("cloud_cover", 15.0),
+        "wind_speed": curr.get("wind_speed", 3.0),
+        "precipitation": curr.get("precipitation", 0.0),
+        "solar_radiation": curr.get("solar_radiation_wm2", 0.0),
+        "source": curr.get("source", "Open-Meteo API"),
+        "fetched_at": datetime.now(),
+    })
+
+
+def _load_weather_from_network_or_fallback(latitude, longitude, location_name, state_name):
     global _latest_weather_cache
     params = {
         "latitude": latitude,
@@ -241,23 +261,6 @@ def _load_weather_from_network_or_fallback(latitude, longitude, location_name, s
             result = _parse_open_meteo_response(resp.json(), latitude, longitude, location_name, state_name)
             with _weather_cache_lock:
                 _latest_weather_cache = result
-
-            if log_to_db:
-                curr = result["current"]
-                insert_row("weather_records", {
-                    "location": location_name[:150],
-                    "state": state_name[:100],
-                    "latitude": latitude,
-                    "longitude": longitude,
-                    "temperature": curr["temperature"],
-                    "humidity": curr["humidity"],
-                    "cloud_cover": curr["cloud_cover"],
-                    "wind_speed": curr["wind_speed"],
-                    "precipitation": curr["precipitation"],
-                    "solar_radiation": curr["solar_radiation_wm2"],
-                    "source": "Open-Meteo API",
-                    "fetched_at": datetime.now(),
-                })
             return result
     except Exception as e:
         print(f"[Weather Warning] Live weather API request failed: {e}")
@@ -265,25 +268,31 @@ def _load_weather_from_network_or_fallback(latitude, longitude, location_name, s
     return _build_fallback_weather(latitude, longitude, location_name, state_name)
 
 
-def fetch_weather(latitude, longitude, location_name="Detected Location", state_name="Telangana", log_to_db=True):
+def fetch_weather(latitude, longitude, location_name="Detected Location", state_name="Telangana", log_to_db=False):
     location_name = str(location_name or "Detected Location")
     state_name = str(state_name or "Telangana")
     cache_key = (round(float(latitude), 2), round(float(longitude), 2), state_name.strip().lower())
 
     cached = _get_cached_weather(cache_key)
     if cached is not None:
+        if log_to_db:
+            _save_weather_record(cached, location_name, state_name)
         return cached
 
     # Lock per location so concurrent requests share one upstream weather lookup.
     with _get_weather_key_lock(cache_key):
         cached = _get_cached_weather(cache_key)
         if cached is not None:
+            if log_to_db:
+                _save_weather_record(cached, location_name, state_name)
             return cached
 
-        result = _load_weather_from_network_or_fallback(latitude, longitude, location_name, state_name, log_to_db)
+        result = _load_weather_from_network_or_fallback(latitude, longitude, location_name, state_name)
         with _weather_cache_lock:
             _weather_cache[cache_key] = {
                 "expires_at": time.monotonic() + WEATHER_CACHE_TTL_SECONDS,
                 "data": result,
             }
+        if log_to_db:
+            _save_weather_record(result, location_name, state_name)
         return _copy_weather_result(result)

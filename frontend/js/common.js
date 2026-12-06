@@ -26,10 +26,12 @@ function getCurrentLocation() {
     return DEFAULT_LOCATION;
 }
 
-function saveLocation(loc) {
+function saveLocation(loc, isUserSearch = false) {
     localStorage.setItem("solar_location", JSON.stringify(loc));
     updateLocationDisplay();
-    window.dispatchEvent(new CustomEvent("locationUpdated", { detail: loc }));
+    window.dispatchEvent(new CustomEvent("locationUpdated", {
+        detail: { ...loc, _isUserSearch: isUserSearch }
+    }));
 }
 
 async function fetchJson(path, options) {
@@ -123,7 +125,7 @@ function requestBrowserPosition(timeoutMs = 2500) {
     });
 }
 
-async function resolveAndSaveGps(pos) {
+async function resolveAndSaveGps(pos, isUserSearch = false) {
     const lat = pos.coords.latitude;
     const lon = pos.coords.longitude;
     const data = await fetchJson(`/api/location?lat=${lat}&lon=${lon}`);
@@ -138,7 +140,7 @@ async function resolveAndSaveGps(pos) {
         detection_method: "Browser GPS",
         source_label: data.source_label || "LIVE API"
     };
-    saveLocation(loc);
+    saveLocation(loc, isUserSearch);
     return loc;
 }
 
@@ -337,14 +339,14 @@ function selectSearchedLocation(lat, lon, city, state) {
         country: "India",
         detection_method: "User Search",
         source_label: "LIVE API"
-    });
+    }, true);
     closeLocationModal();
 }
 
 async function useBrowserGPS() {
     try {
-        const pos = await requestBrowserPosition();
-        await resolveAndSaveGps(pos);
+        const pos = await requestBrowserPosition(5000);
+        await resolveAndSaveGps(pos, true);
         closeLocationModal();
     } catch (err) {
         alert(err.code === 1 ? "Location permission denied." : "Could not resolve GPS location.");

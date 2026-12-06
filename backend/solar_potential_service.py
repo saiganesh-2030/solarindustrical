@@ -29,12 +29,19 @@ def _save_solar_record(latitude, longitude, annual_psh, monthly_values, source):
         print(f"[Database Notice] Solar potential log skipped: {db_err}")
 
 
-def fetch_solar_potential(latitude, longitude, log_to_db=True):
+def fetch_solar_potential(latitude, longitude, log_to_db=False):
     # Return 12 monthly solar insolation averages (kWh/m2/day) and annual average Peak Sun Hours.
     cache_key = f"{round(latitude, 2)},{round(longitude, 2)}"
     with _nasa_lock:
         cached = _nasa_cache.get(cache_key)
     if cached is not None:
+        if log_to_db:
+            _save_solar_record(
+                latitude, longitude,
+                cached["annual_average_peak_sun_hours"],
+                cached["monthly_radiation_kwh_m2_day"],
+                cached["source"],
+            )
         return cached
 
     params = {

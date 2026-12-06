@@ -24,7 +24,7 @@ async function loadComparison(loc) {
             }
         } catch (e) {}
 
-        const json = await fetchJson(`/api/feasibility?${buildLocationQuery(loc)}${extraParams}`);
+        const json = await fetchJson(`/api/feasibility?${buildLocationQuery(loc)}${extraParams}&save=0`);
         if (json.status !== "success") return;
         hidePageStatus();
 
