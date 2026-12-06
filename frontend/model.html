@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Model Benchmarks - Industrial Solar System</title>
+    <link rel="stylesheet" href="css/style.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+    <div id="navbar-container"></div>
+
+    <main class="main-container">
+        <header class="page-header">
+            <h1>Model Benchmarks</h1>
+            <p>Accuracy comparison across tested regression algorithms and final test evaluation.</p>
+        </header>
+
+        <!-- Algorithm Comparison Table and Chart -->
+        <div class="grid-2">
+            <div class="card">
+                <div class="card-header">
+                    <span class="card-title">Algorithm Accuracy Comparison</span>
+                    <span class="source-tag model-prediction">VALIDATION SET</span>
+                </div>
+                <div class="table-responsive">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>Algorithm</th>
+                                <th>MAE (kW)</th>
+                                <th>RMSE (kW)</th>
+                                <th>R² Score</th>
+                            </tr>
+                        </thead>
+                        <tbody id="metrics-table-body">
+                            <tr>
+                                <td colspan="4" style="text-align: center; color: var(--text-muted);">Loading metrics...</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+                <p id="model-validation-note" style="margin-top: 0.8rem; font-size: 0.78rem; color: var(--text-secondary);">
+                    Random Forest achieved the lowest error and highest accuracy (R² = 0.9568). Note: MAE, RMSE, and R² are error evaluation metrics, not ML models.
+                </p>
+            </div>
+
+            <div class="card">
+                <div class="card-header">
+                    <span class="card-title">Prediction Error (MAE)</span>
+                    <span style="font-size: 0.78rem; color: var(--text-muted);">Lower is better</span>
+                </div>
+                <div style="height: 270px; position: relative;">
+                    <canvas id="model-mae-chart"></canvas>
+                </div>
+            </div>
+        </div>
+
+        <!-- Selected Model Test Evaluation -->
+        <div class="card">
+            <div class="card-header">
+                <div>
+                    <span id="model-plant-title" class="card-title">Selected Model: Random Forest Regressor Pipeline</span>
+                    <span class="source-tag model-prediction">TEST RESULTS</span>
+                </div>
+                <div id="model-plant-tag" style="font-size: 0.78rem; color: var(--text-muted);">
+                    Unseen test split records (June 13 to June 17, 2020)
+                </div>
+            </div>
+            <div class="grid-3" style="margin-bottom: 1rem;">
+                <div class="stat-card" style="background: #f8fafc;">
+                    <div class="stat-label">Test MAE</div>
+                    <div id="model-test-mae" class="stat-value" style="color: var(--primary);">-- kW</div>
+                    <div class="stat-subtext">Mean absolute error</div>
+                </div>
+                <div class="stat-card" style="background: #f8fafc;">
+                    <div class="stat-label">Test RMSE</div>
+                    <div id="model-test-rmse" class="stat-value">-- kW</div>
+                    <div class="stat-subtext">Root mean squared error</div>
+                </div>
+                <div class="stat-card" style="background: #f8fafc;">
+                    <div class="stat-label">Test R² Score</div>
+                    <div id="model-test-r2" class="stat-value" style="color: var(--success);">--</div>
+                    <div id="model-test-r2-subtext" class="stat-subtext">Accuracy score</div>
+                </div>
+            </div>
+            <p id="model-plant-explanation" style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 0.85rem;"></p>
+
+            <details style="background: #f8fafc; border: 1px solid var(--border-color); border-radius: 6px; padding: 0.75rem 1rem; cursor: pointer;">
+                <summary style="font-size: 0.86rem; font-weight: 600; color: var(--text-primary); outline: none;">
+                    Show Technical Pipeline Details (Features &amp; Parameters)
+                </summary>
+                <div class="grid-2" style="font-size: 0.82rem; margin-top: 0.75rem;">
+                    <div>
+                        <strong>Input Features:</strong>
+                        <ol style="margin-left: 1.2rem; margin-top: 0.3rem; color: var(--text-secondary);">
+                            <li><code>TIME_SIN</code>: Cyclic time sine transform</li>
+                            <li><code>TIME_COS</code>: Cyclic time cosine transform</li>
+                            <li><code>AMBIENT_TEMPERATURE</code>: Air temperature (°C)</li>
+                            <li><code>MODULE_TEMPERATURE</code>: Panel temperature (°C)</li>
+                            <li><code>IRRADIATION</code>: Solar irradiance (kW/m²)</li>
+                        </ol>
+                    </div>
+                    <div>
+                        <strong>Random Forest Parameters:</strong>
+                        <ul style="margin-left: 1.2rem; margin-top: 0.3rem; color: var(--text-secondary); list-style: square;">
+                            <li><code>n_estimators</code>: 150 trees</li>
+                            <li><code>max_depth</code>: 15</li>
+                            <li><code>min_samples_split</code>: 2</li>
+                            <li><code>min_samples_leaf</code>: 2</li>
+                            <li><code>max_features</code>: sqrt</li>
+                            <li><code>random_state</code>: 42</li>
+                        </ul>
+                    </div>
+                </div>
+            </details>
+        </div>
+    </main>
+
+    <footer>
+        Industrial Solar Power Prediction and Energy Feasibility System
+    </footer>
+
+    <script src="js/common.js?v=4.1"></script>
+    <script src="js/model.js?v=4.1"></script>
+</body>
+</html>

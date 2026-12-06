@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>State Tariffs &amp; Payback - Industrial Solar System</title>
+    <link rel="stylesheet" href="css/style.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+    <div id="navbar-container"></div>
+
+    <main class="main-container">
+        <header class="page-header">
+            <h1>State Tariffs &amp; Payback Ranking</h1>
+            <p>Compare industrial electricity rates and solar payback periods across Indian states.</p>
+        </header>
+
+        <!-- Bar chart of tariffs across states -->
+        <div class="card">
+            <div class="card-header">
+                <div>
+                    <span class="card-title">Industrial Electricity Rates by State (Rs / kWh)</span>
+                    <span class="source-tag historical-api">SERC SCHEDULES</span>
+                </div>
+                <div style="font-size: 0.78rem; color: var(--text-muted);">
+                    Higher grid tariffs produce faster solar payback
+                </div>
+            </div>
+            <div style="height: 310px; position: relative;">
+                <canvas id="state-tariffs-chart"></canvas>
+            </div>
+        </div>
+
+        <!-- Cross-State Ranking Table -->
+        <div class="card">
+            <div class="card-header">
+                <span class="card-title">State-by-State Payback Ranking (100 kW System)</span>
+                <span class="source-tag model-prediction">RANKING</span>
+            </div>
+            <div class="table-responsive">
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th>Rank</th>
+                            <th>State</th>
+                            <th>DISCOM</th>
+                            <th>Grid Rate</th>
+                            <th>Annual Yield</th>
+                            <th>Annual Savings</th>
+                            <th>Payback Period</th>
+                            <th>Source</th>
+                        </tr>
+                    </thead>
+                    <tbody id="states-table-body">
+                        <tr><td colspan="8" style="text-align: center; color: var(--text-muted);">Loading state comparison...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+            <p style="margin-top: 0.75rem; font-size: 0.78rem; color: var(--text-muted);">
+                Source rates follow published SERC industrial tariff schedules with direct links to official state portals.
+            </p>
+        </div>
+    </main>
+
+    <footer>
+        Industrial Solar Power Prediction and Energy Feasibility System
+    </footer>
+
+    <script src="js/common.js?v=4.1"></script>
+    <script src="js/states.js?v=4.1"></script>
+</body>
+</html>

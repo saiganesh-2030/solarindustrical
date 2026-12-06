@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Industrial Solar Power Prediction &amp; Feasibility System</title>
+    <link rel="stylesheet" href="css/style.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+    <div id="navbar-container"></div>
+
+    <main class="main-container">
+        <header class="page-header">
+            <h1>Solar Dashboard</h1>
+            <p>Live weather suitability, 24-hour generation forecast, and industrial solar feasibility.</p>
+        </header>
+
+        <!-- Solar Feasibility Overview -->
+        <div class="card" style="border-left: 4px solid var(--solar-amber); background: linear-gradient(to right, #ffffff, #fffdfa);">
+            <div class="card-header">
+                <div>
+                    <span class="card-title">Solar Feasibility Overview</span>
+                    <span id="rec-source-tag" style="margin-left: 0.5rem;"></span>
+                </div>
+                <div id="confidence-badge-container"></div>
+            </div>
+            <div class="grid-4" style="margin-bottom: 0.75rem;">
+                <div class="stat-card">
+                    <div class="stat-label">Recommended Plan</div>
+                    <div id="rec-decision" class="stat-value" style="color: var(--primary);">Loading...</div>
+                    <div id="rec-subtext" class="stat-subtext">Evaluating local solar potential...</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-label">System Capacity</div>
+                    <div id="rec-capacity" class="stat-value">-- kW</div>
+                    <div id="rec-capacity-subtext" class="stat-subtext">Default: 250 kW Light Manufacturing load</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-label">Annual Savings</div>
+                    <div id="rec-savings" class="stat-value" style="color: var(--success);">--</div>
+                    <div class="stat-subtext">Grid electricity bill saved</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-label">Simple Payback</div>
+                    <div id="rec-payback" class="stat-value">-- Yrs</div>
+                    <div id="rec-roi" class="stat-subtext">ROI: --%</div>
+                </div>
+            </div>
+            <p id="rec-summary-text" style="font-size: 0.88rem; color: var(--text-secondary);"></p>
+            <div id="rec-default-note" style="margin-top: 0.75rem; font-size: 0.82rem; color: var(--text-secondary); background: #f8fafc; border: 1px solid var(--border-color); border-radius: 6px; padding: 0.6rem 0.85rem; line-height: 1.5;">
+                <strong>How is System Capacity calculated by default?</strong> This dashboard overview uses the default <strong>Light Manufacturing</strong> benchmark (<strong>250 kW</strong> connected load, <strong>2,808 kWh/day</strong> demand). Using <code>Daily Demand / (Peak Sun Hours * 0.75 Performance Ratio)</code>, it evaluates 25%, 50%, 75%, and 100% sizes and shows the highest 25-year net savings plan. To test a custom factory load, visit the <a href="feasibility.html" style="color: var(--primary); font-weight: 600; text-decoration: none;">Feasibility</a> page.
+            </div>
+        </div>
+
+        <!-- Live Weather & Solar Suitability -->
+        <div class="grid-2">
+            <div class="card">
+                <div class="card-header">
+                    <span class="card-title">Live Site Weather</span>
+                    <span id="weather-source-tag"></span>
+                </div>
+                <div class="grid-3" style="margin-bottom: 0.85rem;">
+                    <div class="stat-card">
+                        <div class="stat-label">Temperature</div>
+                        <div id="weather-temp" class="stat-value">-- °C</div>
+                        <div class="stat-subtext">Outside air</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-label">Solar Radiation</div>
+                        <div id="weather-rad" class="stat-value">-- W/m²</div>
+                        <div id="weather-irrad" class="stat-subtext">-- kW/m²</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-label">Cloud Cover</div>
+                        <div id="weather-cloud" class="stat-value">-- %</div>
+                        <div class="stat-subtext">Sky coverage</div>
+                    </div>
+                </div>
+                <div style="font-size: 0.8rem; color: var(--text-muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;">
+                    <span id="weather-wind">Wind: -- km/h</span>
+                    <span id="weather-humidity">Humidity: -- %</span>
+                    <span id="weather-psh">Avg Sun: -- PSH</span>
+                    <span id="weather-fetched">Updated: --</span>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-header">
+                    <span class="card-title">Solar Weather Suitability</span>
+                    <span class="source-tag model-prediction">SCORE</span>
+                </div>
+                <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.75rem;">
+                    <div>
+                        <div id="suitability-score" style="font-size: 2.2rem; font-weight: 700; color: var(--solar-amber);">-- / 100</div>
+                        <div id="suitability-cat" style="font-weight: 600; font-size: 0.95rem;">Evaluating...</div>
+                    </div>
+                    <div id="suitability-badge-wrap"></div>
+                </div>
+                <p id="suitability-summary" style="font-size: 0.84rem; color: var(--text-secondary);"></p>
+            </div>
+        </div>
+
+        <!-- 24-Hour Solar Generation Forecast -->
+        <div class="card">
+            <div class="card-header">
+                <div>
+                    <span class="card-title">Next 24-Hour Solar Generation Forecast</span>
+                    <span id="pred-source-tag" style="margin-left: 0.5rem;"></span>
+                </div>
+                <div style="display: flex; align-items: center; gap: 0.5rem; font-size: 0.8rem; color: var(--text-secondary);">
+                    <label for="forecast-capacity-select" style="font-weight: 600;">System Size:</label>
+                    <select id="forecast-capacity-select" class="form-control" style="padding: 0.2rem 0.5rem; font-size: 0.8rem; width: auto;" onchange="fetchPredictionData(getCurrentLocation(), true)">
+                        <option value="25">25 kW</option>
+                        <option value="50">50 kW</option>
+                        <option value="100" selected>100 kW</option>
+                        <option value="250">250 kW</option>
+                        <option value="500">500 kW</option>
+                    </select>
+                </div>
+            </div>
+            <div style="height: 270px; position: relative;">
+                <canvas id="generation-forecast-chart"></canvas>
+            </div>
+            <div style="display: flex; justify-content: space-between; margin-top: 0.75rem; font-size: 0.8rem; color: var(--text-secondary); flex-wrap: wrap; gap: 0.5rem;">
+                <span>24-Hour Total Yield: <strong id="total-24h-yield">-- kWh</strong></span>
+                <span>Peak Generation: <strong id="peak-generation-val">-- kW</strong></span>
+                <a href="feasibility.html" style="color: var(--primary); text-decoration: none; font-weight: 600;">Estimate Factory Payback &rarr;</a>
+            </div>
+        </div>
+
+        <!-- Prediction -->
+        <div class="card" style="border-top: 3px solid var(--primary);">
+            <div class="card-header">
+                <div>
+                    <span class="card-title">Prediction</span>
+                    <span class="source-tag model-prediction">ML PREDICTOR</span>
+                </div>
+            </div>
+            <p style="font-size: 0.86rem; color: var(--text-secondary); margin-bottom: 1rem;">
+                Test solar power output for custom temperature, sunlight, time of day, and system capacity. Nighttime hours return 0 kW automatically.
+            </p>
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 0.9rem; margin-bottom: 1rem; align-items: end;">
+                <div>
+                    <label for="demo-temp" style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary); display: block; margin-bottom: 0.25rem;">
+                        Ambient Temp (°C)
+                    </label>
+                    <input type="number" id="demo-temp" class="form-control" value="32.0" step="0.5" min="5" max="55" oninput="onAmbientOrIrradChange(true)">
+                </div>
+                <div>
+                    <label for="demo-irrad" style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary); display: block; margin-bottom: 0.25rem;">
+                        Solar Irradiance (W/m²)
+                    </label>
+                    <input type="number" id="demo-irrad" class="form-control" value="750" step="25" min="0" max="1300" oninput="onAmbientOrIrradChange(true)">
+                </div>
+                <div>
+                    <label for="demo-time" style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary); display: block; margin-bottom: 0.25rem;">
+                        Time of Day
+                    </label>
+                    <input type="time" id="demo-time" class="form-control" value="12:00" onchange="onTimeChange()">
+                </div>
+                <div>
+                    <label for="demo-mod-temp" style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary); display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.25rem;">
+                        <span>Module Temp (°C)</span>
+                        <span id="demo-mod-temp-mode" style="font-size: 0.7rem; font-weight: 600; color: #059669; background: #ecfdf5; padding: 0.05rem 0.3rem; border-radius: 3px;">Auto</span>
+                    </label>
+                    <input type="number" id="demo-mod-temp" class="form-control" value="51.8" step="0.5" min="0" max="85" oninput="onManualModTempChange()">
+                </div>
+                <div>
+                    <label for="demo-capacity" style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary); display: block; margin-bottom: 0.25rem;">
+                        System Capacity (kW)
+                    </label>
+                    <input type="number" id="demo-capacity" class="form-control" value="100" step="10" min="10" max="2000" oninput="scheduleDemoSave()">
+                </div>
+                <div>
+                    <button class="btn-primary" style="width: 100%; height: 38px;" onclick="runSinglePointDemo(true)">
+                        Predict Power
+                    </button>
+                </div>
+            </div>
+
+            <!-- Quick presets -->
+            <div style="display: flex; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 1.15rem; align-items: center;">
+                <span style="font-size: 0.78rem; color: var(--text-muted); align-self: center;">Presets:</span>
+                <button class="btn-sm" onclick="setDemoPreset(28.0, 350, '08:30')">Morning (8:30 AM)</button>
+                <button class="btn-sm" onclick="setDemoPreset(35.0, 850, '12:30')">Midday (12:30 PM)</button>
+                <button class="btn-sm" onclick="setDemoPreset(31.5, 220, '16:30')">Afternoon (4:30 PM)</button>
+                <button class="btn-sm" onclick="setDemoPreset(24.0, 0, '22:00')">Night (10:00 PM)</button>
+                <button class="btn-sm" onclick="resetAutoModTemp()" style="margin-left: auto; background: #ffffff;">Reset Temp to Auto</button>
+            </div>
+
+            <!-- Prediction output cards -->
+            <div class="grid-3" style="margin-bottom: 0.75rem;">
+                <div class="stat-card" style="background: #f8fafc;">
+                    <div class="stat-label">Predicted System Output</div>
+                    <div id="demo-out-system-kw" class="stat-value" style="color: var(--primary);">-- kW</div>
+                    <div id="demo-out-capacity-subtext" class="stat-subtext">For 100 kW system</div>
+                </div>
+                <div class="stat-card" style="background: #f8fafc;">
+                    <div class="stat-label">Yield Fraction</div>
+                    <div id="demo-out-yield-fraction" class="stat-value" style="color: var(--success);">--</div>
+                    <div class="stat-subtext">Efficiency ratio (Raw AC &divide; 29,150 kW peak)</div>
+                </div>
+                <div class="stat-card" style="background: #f8fafc;">
+                    <div class="stat-label">Utility Plant Raw AC</div>
+                    <div id="demo-out-utility-kw" class="stat-value">-- kW</div>
+                    <div id="demo-out-plant-subtext" class="stat-subtext">Raw model prediction for 29,150 kW solar farm</div>
+                </div>
+            </div>
+            <div style="font-size: 0.82rem; color: var(--text-secondary); background: #f8fafc; border: 1px solid var(--border-color); border-radius: 6px; padding: 0.6rem 0.85rem; line-height: 1.5;">
+                <strong>What is Utility Plant Raw AC?</strong> The AI model was trained on a large solar farm (29,150 kW peak). <strong>Utility Plant Raw AC</strong> is the unscaled power predicted for that solar farm. Dividing it by 29,150 kW gives the <strong>Yield Fraction</strong> (0 to 1), which is multiplied by your <strong>System Capacity</strong> to estimate your factory output.
+            </div>
+        </div>
+
+        <!-- Deviation Analysis (Dashboard Only) -->
+        <div class="card" style="border-top: 3px solid var(--solar-amber);">
+            <div class="card-header">
+                <div>
+                    <span class="card-title">Deviation Analysis</span>
+                    <span class="source-tag historical-api">TEST REPLAY + CHECKER</span>
+                </div>
+                <button class="btn-sm" onclick="loadDeviationReplay()" style="font-weight: 600;">Reload Chart</button>
+            </div>
+
+            <div class="grid-2" style="margin-bottom: 1rem;">
+                <div class="stat-card" style="background: #f8fafc;">
+                    <div class="stat-label">Deviation Threshold</div>
+                    <div id="dev-threshold-val" class="stat-value" style="color: var(--primary);">1321.8 kW</div>
+                    <div class="stat-subtext">Q3 + 1.5 &times; IQR statistical limit</div>
+                </div>
+                <div class="stat-card" style="background: #f8fafc;">
+                    <div class="stat-label">Unusual Points Found</div>
+                    <div id="dev-unusual-val" class="stat-value" style="color: var(--warning);">--</div>
+                    <div class="stat-subtext">Red markers on test replay chart</div>
+                </div>
+            </div>
+
+            <div style="height: 260px; position: relative; margin-bottom: 1.1rem;">
+                <canvas id="deviation-chart"></canvas>
+            </div>
+
+            <div style="border-top: 1px solid var(--border-color); padding-top: 1rem;">
+                <p style="font-size: 0.85rem; font-weight: 600; color: var(--text-primary); margin-bottom: 0.65rem;">
+                    Quick Deviation Check
+                </p>
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 0.85rem; margin-bottom: 0.85rem; align-items: end;">
+                    <div>
+                        <label for="dev-time" style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary); display: block; margin-bottom: 0.25rem;">Time of Day</label>
+                        <input type="time" id="dev-time" class="form-control" value="12:30" onchange="onDevInputChange(true)">
+                    </div>
+                    <div>
+                        <label for="dev-irrad" style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary); display: block; margin-bottom: 0.25rem;">Irradiance (W/m²)</label>
+                        <input type="number" id="dev-irrad" class="form-control" value="780" step="20" min="0" max="1300" oninput="onDevInputChange(false)">
+                    </div>
+                    <div>
+                        <label for="dev-temp" style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary); display: block; margin-bottom: 0.25rem;">Ambient Temp (°C)</label>
+                        <input type="number" id="dev-temp" class="form-control" value="34.0" step="0.5" min="5" max="55" oninput="onDevInputChange(false)">
+                    </div>
+                    <div>
+                        <label for="dev-mod-temp" style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary); display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.25rem;">
+                            <span>Module Temp (°C)</span>
+                            <span id="dev-mod-temp-mode" style="font-size: 0.7rem; font-weight: 600; color: #059669; background: #ecfdf5; padding: 0.05rem 0.3rem; border-radius: 3px;">Auto</span>
+                        </label>
+                        <input type="number" id="dev-mod-temp" class="form-control" value="54.7" step="0.5" min="0" max="85" oninput="onManualDevModTempChange()">
+                    </div>
+                    <div>
+                        <label for="dev-actual" style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary); display: block; margin-bottom: 0.25rem;">Measured Output (kW)</label>
+                        <input type="number" id="dev-actual" class="form-control" value="18200" step="100" min="0" max="35000" oninput="runDeviationCheck()">
+                    </div>
+                    <div>
+                        <button class="btn-primary" style="width: 100%; height: 38px;" onclick="runDeviationCheck()">Check Deviation</button>
+                    </div>
+                </div>
+
+                <div style="display: flex; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.9rem; align-items: center;">
+                    <span style="font-size: 0.78rem; color: var(--text-muted);">Presets:</span>
+                    <button class="btn-sm" onclick="loadDeviationPreset('normal')">Normal</button>
+                    <button class="btn-sm" onclick="loadDeviationPreset('underperformance')">Underperformance</button>
+                    <button class="btn-sm" onclick="loadDeviationPreset('overperformance')">Overperformance</button>
+                    <button class="btn-sm" onclick="loadDeviationPreset('sensor_fault')">Sensor Issue</button>
+                    <button class="btn-sm" onclick="resetDevAutoModTemp()" style="margin-left: auto; background: #ffffff;">Reset Temp to Auto</button>
+                </div>
+
+                <div class="grid-3" style="margin-bottom: 0.75rem;">
+                    <div class="stat-card" style="background: #f8fafc;">
+                        <div class="stat-label">Expected Power</div>
+                        <div id="dev-expected-kw" class="stat-value" style="color: var(--primary);">-- kW</div>
+                        <div class="stat-subtext">Model prediction</div>
+                    </div>
+                    <div class="stat-card" style="background: #f8fafc;">
+                        <div class="stat-label">Deviation</div>
+                        <div id="dev-deviation-kw" class="stat-value">-- kW</div>
+                        <div id="dev-deviation-pct" class="stat-subtext">--% from expected</div>
+                    </div>
+                    <div class="stat-card" style="background: #f8fafc;">
+                        <div class="stat-label">Status</div>
+                        <div id="dev-status-wrap" style="padding-top: 0.25rem;">
+                            <span class="badge badge-info">Ready</span>
+                        </div>
+                        <div id="dev-status-subtext" class="stat-subtext">Against threshold</div>
+                    </div>
+                </div>
+
+                <div id="dev-explanation-box" style="font-size: 0.82rem; color: var(--text-secondary); background: #f8fafc; border: 1px solid var(--border-color); border-radius: 6px; padding: 0.6rem 0.85rem; line-height: 1.45;">
+                    Select a preset or adjust values above to evaluate output deviation.
+                </div>
+            </div>
+        </div>
+
+        <!-- Saved Database Records -->
+        <div class="card">
+            <div class="card-header" style="flex-wrap: wrap; gap: 0.5rem;">
+                <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+                    <span class="card-title">Saved Database Records</span>
+                    <span id="db-backend-badge" class="badge badge-info">Checking DB...</span>
+                </div>
+                <div style="display: flex; gap: 0.45rem; flex-wrap: wrap; align-items: center;">
+                    <button class="btn-sm" onclick="loadStoredHistory()">Refresh</button>
+                    <button class="btn-sm" style="color: var(--danger); border-color: #fecaca;" onclick="clearActiveHistoryTable()">Clear Table</button>
+                </div>
+            </div>
+
+            <div id="history-table-tabs" style="display: flex; gap: 0.45rem; flex-wrap: wrap; margin-bottom: 0.85rem; align-items: center;">
+                <button class="btn-sm history-tab-btn" data-table="weather_records" onclick="selectHistoryTable('weather_records')">Weather Logs (<span id="count-weather_records">0</span>)</button>
+                <button class="btn-sm history-tab-btn" data-table="solar_potential_records" onclick="selectHistoryTable('solar_potential_records')">Solar Potential (<span id="count-solar_potential_records">0</span>)</button>
+                <button class="btn-sm history-tab-btn" data-table="prediction_logs" onclick="selectHistoryTable('prediction_logs')">Prediction Logs (<span id="count-prediction_logs">0</span>)</button>
+                <button class="btn-sm history-tab-btn" data-table="energy_analysis" onclick="selectHistoryTable('energy_analysis')">Feasibility Runs (<span id="count-energy_analysis">0</span>)</button>
+            </div>
+
+            <div class="table-responsive" style="max-height: 300px; overflow-y: auto;">
+                <table class="data-table">
+                    <thead id="history-table-head"></thead>
+                    <tbody id="history-table-body">
+                        <tr>
+                            <td colspan="6" style="text-align: center; color: var(--text-muted);">Loading stored records...</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div id="limitations-container"></div>
+    </main>
+
+    <footer>
+        Industrial Solar Power Prediction and Energy Feasibility System
+    </footer>
+
+    <script src="js/common.js?v=4.4"></script>
+    <script src="js/index.js?v=4.7"></script>
+</body>
+</html>
