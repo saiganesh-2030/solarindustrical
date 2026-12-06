@@ -4,8 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Model Benchmarks - Industrial Solar System</title>
-    <link rel="stylesheet" href="css/style.css">
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link rel="stylesheet" href="css/style.css?v=5.1">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js" defer></script>
 </head>
 <body>
     <div id="navbar-container"></div>
@@ -50,7 +50,7 @@
                     <span class="card-title">Prediction Error (MAE)</span>
                     <span style="font-size: 0.78rem; color: var(--text-muted);">Lower is better</span>
                 </div>
-                <div style="height: 270px; position: relative;">
+                <div class="chart-box">
                     <canvas id="model-mae-chart"></canvas>
                 </div>
             </div>
@@ -68,17 +68,17 @@
                 </div>
             </div>
             <div class="grid-3" style="margin-bottom: 1rem;">
-                <div class="stat-card" style="background: #f8fafc;">
+                <div class="stat-card subtle">
                     <div class="stat-label">Test MAE</div>
                     <div id="model-test-mae" class="stat-value" style="color: var(--primary);">-- kW</div>
                     <div class="stat-subtext">Mean absolute error</div>
                 </div>
-                <div class="stat-card" style="background: #f8fafc;">
+                <div class="stat-card subtle">
                     <div class="stat-label">Test RMSE</div>
                     <div id="model-test-rmse" class="stat-value">-- kW</div>
                     <div class="stat-subtext">Root mean squared error</div>
                 </div>
-                <div class="stat-card" style="background: #f8fafc;">
+                <div class="stat-card subtle">
                     <div class="stat-label">Test R² Score</div>
                     <div id="model-test-r2" class="stat-value" style="color: var(--success);">--</div>
                     <div id="model-test-r2-subtext" class="stat-subtext">Accuracy score</div>
@@ -121,7 +121,7 @@
         Industrial Solar Power Prediction and Energy Feasibility System
     </footer>
 
-    <script src="js/common.js?v=4.1"></script>
-    <script src="js/model.js?v=4.1"></script>
+    <script src="js/common.js?v=5.1" defer></script>
+    <script src="js/model.js?v=5.1" defer></script>
 </body>
 </html>

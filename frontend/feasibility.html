@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Energy Feasibility Analysis - Industrial Solar System</title>
-    <link rel="stylesheet" href="css/style.css">
+    <link rel="stylesheet" href="css/style.css?v=5.1">
 </head>
 
 <body>
@@ -23,12 +23,9 @@
                 <span class="card-title">Factory Setup</span>
                 <span class="source-tag benchmark-estimate">BENCHMARK + CUSTOM CAPACITY</span>
             </div>
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 1rem; align-items: end;">
+            <div class="form-grid form-grid-wide">
                 <div>
-                    <label for="industry-select"
-                        style="font-size: 0.82rem; font-weight: 600; color: var(--text-secondary); display: block; margin-bottom: 0.35rem;">
-                        Industry Type
-                    </label>
+                    <label for="industry-select" class="field-label">Industry Type</label>
                     <select id="industry-select" class="form-control" style="font-weight: 500;">
                         <option value="Light Manufacturing" selected>Light Manufacturing</option>
                         <option value="Textile Mill">Textile Mill</option>
@@ -40,18 +37,12 @@
                 </div>
 
                 <div>
-                    <label for="industry-capacity-input"
-                        style="font-size: 0.82rem; font-weight: 600; color: var(--text-secondary); display: block; margin-bottom: 0.35rem;">
-                        Factory Capacity / Connected Load (kW)
-                    </label>
+                    <label for="industry-capacity-input" class="field-label">Factory Capacity / Connected Load (kW)</label>
                     <input type="number" id="industry-capacity-input" class="form-control" value="250" min="1" max="50000" step="any" style="font-weight: 600;">
                 </div>
 
                 <div>
-                    <label
-                        style="font-size: 0.82rem; font-weight: 600; color: var(--text-secondary); display: block; margin-bottom: 0.35rem;">
-                        Industrial Grid Tariff
-                    </label>
+                    <label class="field-label">Industrial Grid Tariff</label>
                     <div style="font-size: 1.05rem; font-weight: 700; color: var(--primary);">
                         <span id="tariff-val-display">--</span>
                     </div>
@@ -69,7 +60,7 @@
         </div>
 
         <!-- Recommended Solar Plan Summary -->
-        <div class="card" style="border-left: 4px solid var(--primary); background: #ffffff;">
+        <div class="card card-accent-primary">
             <div class="card-header">
                 <div>
                     <span class="card-title">Recommended Solar Plan</span>
@@ -81,22 +72,22 @@
             </div>
 
             <div id="final-kpis-grid" class="grid-4" style="margin-bottom: 1rem;">
-                <div class="stat-card" style="background: #f8fafc;">
+                <div class="stat-card subtle">
                     <div class="stat-label">Best Option</div>
                     <div id="final-decision-badge" class="stat-value" style="color: var(--primary);">--</div>
                     <div id="final-best-subtext" class="stat-subtext">Highest 25-year net savings</div>
                 </div>
-                <div id="kpi-solar-size" class="stat-card" style="background: #f8fafc;">
+                <div id="kpi-solar-size" class="stat-card subtle">
                     <div class="stat-label">Recommended Solar Size</div>
                     <div id="final-cap-val" class="stat-value" style="color: var(--solar-amber);">-- kW</div>
                     <div id="final-cap-subtext" class="stat-subtext">For 250 kW factory load</div>
                 </div>
-                <div id="kpi-solar-savings" class="stat-card" style="background: #f8fafc;">
+                <div id="kpi-solar-savings" class="stat-card subtle">
                     <div class="stat-label">Estimated Annual Savings</div>
                     <div id="final-savings-val" class="stat-value" style="color: var(--success);">--</div>
                     <div class="stat-subtext">Electricity bill reduction per year</div>
                 </div>
-                <div id="kpi-solar-payback" class="stat-card" style="background: #f8fafc;">
+                <div id="kpi-solar-payback" class="stat-card subtle">
                     <div class="stat-label">Simple Payback</div>
                     <div id="final-payback-val" class="stat-value" style="color: var(--success);">-- Yrs</div>
                     <div id="final-co2-subtext" class="stat-subtext">CO2 avoided: -- t/yr</div>
@@ -133,10 +124,10 @@
                     </tbody>
                 </table>
             </div>
-            <div style="margin-top: 0.8rem; font-size: 0.78rem; color: var(--text-muted); background: #f8fafc; padding: 0.6rem 0.75rem; border-radius: 4px;">
+            <div class="note-box" style="margin-top: 0.8rem; font-size: 0.78rem; color: var(--text-muted);">
                 Assumptions: Performance Ratio 75%, System Life 25 Years, Annual O&amp;M 1% of cost, Panel Degradation 0.5%/yr, Grid Emission Factor 0.82 kg CO2/kWh (CEA India).
             </div>
-            <div id="co2-explanation-box" style="margin-top: 0.65rem; font-size: 0.82rem; color: var(--text-secondary); background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 6px; padding: 0.65rem 0.85rem; line-height: 1.5;">
+            <div id="co2-explanation-box" class="note-box note-box-success" style="margin-top: 0.65rem;">
                 <strong>How Solar Panels Reduce CO2 Emissions:</strong> Every kWh generated by rooftop solar directly replaces grid electricity largely produced by coal and thermal power plants. Using the Central Electricity Authority (CEA) India baseline emission factor of <strong>0.82 kg CO2/kWh</strong>, annual carbon reduction is calculated as <code>(Annual Solar Generation kWh * 0.82) / 1000</code> metric tonnes/year.
             </div>
         </div>
@@ -146,8 +137,8 @@
         Industrial Solar Power Prediction and Energy Feasibility Analysis System | Academic Project
     </footer>
 
-    <script src="js/common.js?v=4.1"></script>
-    <script src="js/feasibility.js?v=4.2"></script>
+    <script src="js/common.js?v=5.1" defer></script>
+    <script src="js/feasibility.js?v=5.1" defer></script>
 </body>
 
 </html>

@@ -16,16 +16,46 @@ if os.path.exists(_env_path):
                 _k, _v = _line.split("=", 1)
                 os.environ.setdefault(_k.strip(), _v.strip())
 
-# Database configuration: uses MySQL 8.0 primarily and falls back to SQLite offline.
+# Database configuration: uses MySQL / TiDB Cloud primarily and falls back to SQLite locally.
 DB_PATH = os.path.join(DATA_DIR, "industrial_solar.db")
 
+
+def resolve_ca_bundle():
+    # Use explicit DB_SSL_CA if provided, else certifi bundle, else Linux system CA bundle.
+    explicit = os.environ.get("DB_SSL_CA", "").strip()
+    if explicit:
+        return explicit
+    try:
+        import certifi
+        ca_path = certifi.where()
+        if ca_path and os.path.exists(ca_path):
+            return ca_path
+    except ImportError:
+        pass
+    linux_ca = "/etc/ssl/certs/ca-certificates.crt"
+    return linux_ca if os.path.exists(linux_ca) else ""
+
+
+_db_host = (os.environ.get("DB_HOST") or "localhost").strip() or "localhost"
+_db_port = int((os.environ.get("DB_PORT") or "3306").strip() or 3306)
+_is_remote_db = _db_host.lower() not in {"localhost", "127.0.0.1", "::1"}
+_use_tls = (
+    _is_remote_db
+    or _db_port == 4000
+    or bool(os.environ.get("DB_SSL_CA", "").strip())
+)
+
 MYSQL_CONFIG = {
-    "host": os.environ.get("DB_HOST", "localhost"),
-    "port": int(os.environ.get("DB_PORT", 3306)),
-    "user": os.environ.get("DB_USER", "root"),
+    "host": _db_host,
+    "port": _db_port,
+    "user": (os.environ.get("DB_USER") or "root").strip(),
     "password": os.environ.get("DB_PASSWORD", ""),
-    "database": os.environ.get("DB_NAME", "industrial_solar"),
-    "connect_timeout": 2
+    "database": (os.environ.get("DB_NAME") or "industrial_solar").strip(),
+    "connect_timeout": int((os.environ.get("DB_CONNECT_TIMEOUT") or "10").strip() or 10),
+    "pool_size": int((os.environ.get("DB_POOL_SIZE") or "8").strip() or 8),
+    "is_remote": _is_remote_db,
+    "use_tls": _use_tls,
+    "ssl_ca": resolve_ca_bundle() if _use_tls else "",
 }
 
 # External API endpoints

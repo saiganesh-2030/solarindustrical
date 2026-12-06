@@ -1,17 +1,23 @@
-# Unified database helper supporting MySQL 8.0 primary with fast SQLite fallback.
+# Unified database helper supporting MySQL / TiDB Cloud connection pooling with local SQLite fallback.
 
 import csv
 import os
 import sqlite3
+import threading
+import time
 from datetime import date, datetime
 from decimal import Decimal
 from config import ASSUMPTIONS, DATA_DIR, DB_PATH, MYSQL_CONFIG
 
 try:
     import mysql.connector
+    from mysql.connector import errors as mysql_errors
+    from mysql.connector import pooling
     HAS_MYSQL = True
 except ImportError:
     HAS_MYSQL = False
+    mysql_errors = None
+    pooling = None
 
 HISTORY_TABLES = {
     "weather_records",
@@ -20,8 +26,67 @@ HISTORY_TABLES = {
     "energy_analysis",
 }
 
-# Remember when MySQL is unreachable so fallback queries stay instant.
+# Remember when local MySQL is unreachable so local fallback stays instant.
 _mysql_unavailable = False
+_mysql_pool = None
+_pool_lock = threading.Lock()
+
+_TABLE_DDLS = {
+    "weather_records": """CREATE TABLE IF NOT EXISTS weather_records (
+        id {pk}, location {vchar} NOT NULL, state {vchar} NOT NULL,
+        latitude {num} NOT NULL, longitude {num} NOT NULL,
+        temperature {num} NOT NULL, humidity {num} NOT NULL,
+        cloud_cover {num} NOT NULL, wind_speed {num} NOT NULL,
+        precipitation {num} NOT NULL, solar_radiation {num} NOT NULL,
+        source {vchar} NOT NULL, fetched_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )""",
+    "solar_potential_records": """CREATE TABLE IF NOT EXISTS solar_potential_records (
+        id {pk}, latitude {num} NOT NULL, longitude {num} NOT NULL,
+        annual_psh {num} NOT NULL, monthly_json TEXT NOT NULL,
+        source {vchar} NOT NULL, fetched_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )""",
+    "prediction_logs": """CREATE TABLE IF NOT EXISTS prediction_logs (
+        id {pk}, endpoint {vchar} NOT NULL, latitude {num}, longitude {num},
+        capacity_kw {num}, predicted_value {num} NOT NULL, details TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )""",
+    "energy_analysis": """CREATE TABLE IF NOT EXISTS energy_analysis (
+        id {pk}, location {vchar} NOT NULL, state {vchar} NOT NULL,
+        industry_type {vchar} NOT NULL, estimated_daily_demand_kwh {num} NOT NULL,
+        recommended_capacity_kw {num} NOT NULL, annual_solar_generation_kwh {num} NOT NULL,
+        grid_cost {num} NOT NULL, hybrid_cost {num} NOT NULL, solar_cost {num} NOT NULL,
+        annual_savings {num} NOT NULL, installation_cost {num} NOT NULL,
+        roi_percent {num} NOT NULL, payback_years {num} NOT NULL,
+        recommendation {vchar} NOT NULL, confidence {vchar} NOT NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )""",
+    "state_tariffs": """CREATE TABLE IF NOT EXISTS state_tariffs (
+        id {pk}, state {vchar} NOT NULL UNIQUE, discom {vchar} NOT NULL,
+        category {vchar} NOT NULL, energy_charge_per_kwh {num} NULL,
+        fixed_charge_note TEXT, export_credit_per_kwh {num} NULL,
+        source_name {vchar} NOT NULL, source_url {vchar} NOT NULL,
+        effective_date {vchar} NOT NULL, verified BOOLEAN DEFAULT 0,
+        notes TEXT, last_checked {vchar} NOT NULL
+    )""",
+    "cost_benchmarks": """CREATE TABLE IF NOT EXISTS cost_benchmarks (
+        id {pk}, region {vchar} NOT NULL, cost_per_kw {num} NOT NULL,
+        source_name {vchar} NOT NULL, source_url {vchar} NOT NULL,
+        as_of_date {vchar} NOT NULL, notes TEXT
+    )""",
+    "industry_benchmarks": """CREATE TABLE IF NOT EXISTS industry_benchmarks (
+        id {pk}, industry_type {vchar} NOT NULL UNIQUE, description TEXT NOT NULL,
+        connected_load_kw {num} NOT NULL, hourly_profile_json TEXT NOT NULL,
+        source_note TEXT NOT NULL
+    )""",
+}
+
+_INDEX_SPECS = [
+    ("idx_energy_analysis_created", "energy_analysis", "created_at, id"),
+    ("idx_prediction_logs_created", "prediction_logs", "created_at, id"),
+    ("idx_solar_potential_fetched", "solar_potential_records", "fetched_at, id"),
+    ("idx_weather_fetched", "weather_records", "fetched_at, id"),
+    ("idx_weather_state_fetched", "weather_records", "state, fetched_at"),
+]
 
 
 def _clean_row(row):
@@ -39,43 +104,102 @@ def _clean_row(row):
     return clean
 
 
-def _connect_mysql(use_db=True):
-    if not HAS_MYSQL:
-        raise RuntimeError("mysql-connector-python not installed")
+def _backend_label(engine):
+    if engine == "mysql":
+        prefix = "MySQL / TiDB Cloud" if MYSQL_CONFIG.get("is_remote") else "MySQL"
+        return f"{prefix} ({MYSQL_CONFIG['database']})"
+    if engine == "sqlite":
+        return f"SQLite ({os.path.basename(DB_PATH)})"
+    return "Unavailable"
+
+
+def _build_mysql_kwargs(use_db=True):
     cfg = {
         "host": MYSQL_CONFIG["host"],
         "port": MYSQL_CONFIG["port"],
         "user": MYSQL_CONFIG["user"],
         "password": MYSQL_CONFIG["password"],
-        "connection_timeout": MYSQL_CONFIG.get("connect_timeout", 2),
+        "connection_timeout": MYSQL_CONFIG.get("connect_timeout", 10),
     }
     if use_db:
         cfg["database"] = MYSQL_CONFIG["database"]
-    return mysql.connector.connect(**cfg)
+    if MYSQL_CONFIG.get("use_tls"):
+        ssl_ca = MYSQL_CONFIG.get("ssl_ca")
+        if not ssl_ca or not os.path.exists(ssl_ca):
+            raise RuntimeError(
+                "TLS is required for TiDB Cloud / remote MySQL, but no trusted CA bundle was found "
+                "(set DB_SSL_CA or ensure certifi / system CA certificates are installed)."
+            )
+        cfg["ssl_ca"] = ssl_ca
+        cfg["ssl_verify_cert"] = True
+        cfg["ssl_verify_identity"] = True
+    return cfg
+
+
+def _get_mysql_pool():
+    global _mysql_pool
+    if _mysql_pool is None:
+        with _pool_lock:
+            if _mysql_pool is None:
+                _mysql_pool = pooling.MySQLConnectionPool(
+                    pool_name="solar_pool",
+                    pool_size=MYSQL_CONFIG.get("pool_size", 8),
+                    pool_reset_session=True,
+                    **_build_mysql_kwargs(use_db=True),
+                )
+    return _mysql_pool
+
+
+def _acquire_pooled_mysql():
+    pool = _get_mysql_pool()
+    for _ in range(20):
+        try:
+            conn = pool.get_connection()
+            if not conn.is_connected():
+                conn.reconnect(attempts=1, delay=0)
+            return conn
+        except mysql_errors.PoolError:
+            time.sleep(0.05)
+    # Last resort if pool stays temporarily saturated under heavy burst
+    return mysql.connector.connect(**_build_mysql_kwargs(use_db=True))
 
 
 def get_connection():
-    # Connect to MySQL if available; otherwise fall back to local SQLite immediately.
-    global _mysql_unavailable
-    if HAS_MYSQL and not _mysql_unavailable:
+    # Get a pooled MySQL / TiDB Cloud connection; fall back to SQLite only for local development.
+    global _mysql_unavailable, _mysql_pool
+    is_remote = bool(MYSQL_CONFIG.get("is_remote"))
+
+    if HAS_MYSQL and (is_remote or not _mysql_unavailable):
         try:
-            return _connect_mysql(use_db=True), "mysql"
+            return _acquire_pooled_mysql(), "mysql"
         except Exception as err:
             if getattr(err, "errno", None) == 1049:
                 try:
-                    tmp = _connect_mysql(use_db=False)
+                    tmp = mysql.connector.connect(**_build_mysql_kwargs(use_db=False))
                     cur = tmp.cursor()
                     cur.execute(f"CREATE DATABASE IF NOT EXISTS `{MYSQL_CONFIG['database']}`")
                     tmp.commit()
                     cur.close()
                     tmp.close()
-                    return _connect_mysql(use_db=True), "mysql"
+                    with _pool_lock:
+                        _mysql_pool = None
+                    return _acquire_pooled_mysql(), "mysql"
                 except Exception as create_err:
-                    _mysql_unavailable = True
-                    print(f"[Database Notice] MySQL unavailable ({create_err}); using SQLite.")
-            else:
-                _mysql_unavailable = True
-                print(f"[Database Notice] MySQL unavailable ({err}); using SQLite.")
+                    err = create_err
+
+            if is_remote:
+                print(
+                    f"[Database Error] Remote TiDB/MySQL connection failed "
+                    f"(host={MYSQL_CONFIG['host']}, port={MYSQL_CONFIG['port']}, "
+                    f"database={MYSQL_CONFIG['database']}): {err}"
+                )
+                return None, None
+
+            _mysql_unavailable = True
+            print(f"[Database Notice] Local MySQL unavailable ({err}); using SQLite.")
+    elif is_remote and not HAS_MYSQL:
+        print("[Database Error] Remote TiDB/MySQL configured, but mysql-connector-python is not installed.")
+        return None, None
 
     try:
         os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
@@ -87,16 +211,8 @@ def get_connection():
         return None, None
 
 
-def get_active_backend():
-    conn, engine = get_connection()
-    if not conn:
-        return "Unavailable"
-    conn.close()
-    return f"MySQL ({MYSQL_CONFIG['database']})" if engine == "mysql" else f"SQLite ({os.path.basename(DB_PATH)})"
-
-
 def init_db():
-    # Create required tables and seed CSV reference data when empty.
+    # Create only missing tables/indexes and seed empty reference tables using minimal round-trips.
     conn, engine = get_connection()
     if conn is None:
         return False
@@ -111,59 +227,49 @@ def init_db():
     try:
         cursor = conn.cursor(dictionary=True) if is_mysql else conn.cursor()
 
-        table_ddls = [
-            f"""CREATE TABLE IF NOT EXISTS weather_records (
-                id {pk}, location {vchar} NOT NULL, state {vchar} NOT NULL,
-                latitude {num} NOT NULL, longitude {num} NOT NULL,
-                temperature {num} NOT NULL, humidity {num} NOT NULL,
-                cloud_cover {num} NOT NULL, wind_speed {num} NOT NULL,
-                precipitation {num} NOT NULL, solar_radiation {num} NOT NULL,
-                source {vchar} NOT NULL, fetched_at DATETIME DEFAULT CURRENT_TIMESTAMP
-            )""",
-            f"""CREATE TABLE IF NOT EXISTS solar_potential_records (
-                id {pk}, latitude {num} NOT NULL, longitude {num} NOT NULL,
-                annual_psh {num} NOT NULL, monthly_json TEXT NOT NULL,
-                source {vchar} NOT NULL, fetched_at DATETIME DEFAULT CURRENT_TIMESTAMP
-            )""",
-            f"""CREATE TABLE IF NOT EXISTS prediction_logs (
-                id {pk}, endpoint {vchar} NOT NULL, latitude {num}, longitude {num},
-                capacity_kw {num}, predicted_value {num} NOT NULL, details TEXT,
-                created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-            )""",
-            f"""CREATE TABLE IF NOT EXISTS energy_analysis (
-                id {pk}, location {vchar} NOT NULL, state {vchar} NOT NULL,
-                industry_type {vchar} NOT NULL, estimated_daily_demand_kwh {num} NOT NULL,
-                recommended_capacity_kw {num} NOT NULL, annual_solar_generation_kwh {num} NOT NULL,
-                grid_cost {num} NOT NULL, hybrid_cost {num} NOT NULL, solar_cost {num} NOT NULL,
-                annual_savings {num} NOT NULL, installation_cost {num} NOT NULL,
-                roi_percent {num} NOT NULL, payback_years {num} NOT NULL,
-                recommendation {vchar} NOT NULL, confidence {vchar} NOT NULL,
-                created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-            )""",
-            f"""CREATE TABLE IF NOT EXISTS state_tariffs (
-                id {pk}, state {vchar} NOT NULL UNIQUE, discom {vchar} NOT NULL,
-                category {vchar} NOT NULL, energy_charge_per_kwh {num} NULL,
-                fixed_charge_note TEXT, export_credit_per_kwh {num} NULL,
-                source_name {vchar} NOT NULL, source_url {vchar} NOT NULL,
-                effective_date {vchar} NOT NULL, verified BOOLEAN DEFAULT 0,
-                notes TEXT, last_checked {vchar} NOT NULL
-            )""",
-            f"""CREATE TABLE IF NOT EXISTS cost_benchmarks (
-                id {pk}, region {vchar} NOT NULL, cost_per_kw {num} NOT NULL,
-                source_name {vchar} NOT NULL, source_url {vchar} NOT NULL,
-                as_of_date {vchar} NOT NULL, notes TEXT
-            )""",
-            f"""CREATE TABLE IF NOT EXISTS industry_benchmarks (
-                id {pk}, industry_type {vchar} NOT NULL UNIQUE, description TEXT NOT NULL,
-                connected_load_kw {num} NOT NULL, hourly_profile_json TEXT NOT NULL,
-                source_note TEXT NOT NULL
-            )""",
-        ]
-        for ddl in table_ddls:
-            cursor.execute(ddl)
+        # 1. Inspect existing tables in one query instead of running 7 blind DDLs
+        if is_mysql:
+            cursor.execute("SHOW TABLES")
+            existing_tables = {list(r.values())[0] for r in cursor.fetchall()}
+        else:
+            cursor.execute("SELECT name FROM sqlite_schema WHERE type='table'")
+            existing_tables = {r[0] for r in cursor.fetchall()}
 
-        cursor.execute("SELECT COUNT(*) AS cnt FROM state_tariffs")
-        if cursor.fetchone()["cnt"] == 0:
+        changed = False
+        for tbl_name, ddl_tpl in _TABLE_DDLS.items():
+            if tbl_name not in existing_tables:
+                cursor.execute(ddl_tpl.format(pk=pk, num=num, vchar=vchar))
+                changed = True
+
+        # 2. Ensure query indexes exist without modifying or deleting existing records
+        if is_mysql:
+            cursor.execute(
+                "SELECT DISTINCT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = %s",
+                (MYSQL_CONFIG["database"],),
+            )
+            existing_indexes = {r["INDEX_NAME"] for r in cursor.fetchall()}
+            for idx_name, tbl_name, cols in _INDEX_SPECS:
+                if idx_name not in existing_indexes:
+                    cursor.execute(f"CREATE INDEX {idx_name} ON {tbl_name} ({cols})")
+                    changed = True
+        else:
+            cursor.execute("SELECT name FROM sqlite_schema WHERE type='index'")
+            existing_indexes = {r[0] for r in cursor.fetchall()}
+            for idx_name, tbl_name, cols in _INDEX_SPECS:
+                if idx_name not in existing_indexes:
+                    cursor.execute(f"CREATE INDEX IF NOT EXISTS {idx_name} ON {tbl_name} ({cols})")
+                    changed = True
+
+        # 3. Check all 3 reference table counts in a single query
+        cursor.execute(
+            "SELECT "
+            "(SELECT COUNT(*) FROM state_tariffs) AS t_cnt, "
+            "(SELECT COUNT(*) FROM cost_benchmarks) AS c_cnt, "
+            "(SELECT COUNT(*) FROM industry_benchmarks) AS i_cnt"
+        )
+        counts = cursor.fetchone()
+
+        if counts["t_cnt"] == 0:
             tariffs_csv = os.path.join(DATA_DIR, "state_tariffs.csv")
             if os.path.exists(tariffs_csv):
                 with open(tariffs_csv, "r", encoding="utf-8") as f:
@@ -182,9 +288,9 @@ def init_db():
                                 v, r.get("notes", ""), r.get("last_checked", ""),
                             ),
                         )
+                changed = True
 
-        cursor.execute("SELECT COUNT(*) AS cnt FROM cost_benchmarks")
-        if cursor.fetchone()["cnt"] == 0:
+        if counts["c_cnt"] == 0:
             cursor.execute(
                 f"INSERT INTO cost_benchmarks (region, cost_per_kw, source_name, source_url, as_of_date, notes) VALUES ({', '.join([ph] * 6)})",
                 (
@@ -196,9 +302,9 @@ def init_db():
                     "Turnkey industrial rooftop solar benchmark.",
                 ),
             )
+            changed = True
 
-        cursor.execute("SELECT COUNT(*) AS cnt FROM industry_benchmarks")
-        if cursor.fetchone()["cnt"] == 0:
+        if counts["i_cnt"] == 0:
             ind_csv = os.path.join(DATA_DIR, "industry_benchmarks.csv")
             if os.path.exists(ind_csv):
                 with open(ind_csv, "r", encoding="utf-8") as f:
@@ -210,16 +316,18 @@ def init_db():
                             VALUES ({', '.join([ph] * 5)})""",
                             (r["industry_type"], r["description"], cl, r["hourly_profile_json"], r["source_note"]),
                         )
+                changed = True
 
-        conn.commit()
+        if changed:
+            conn.commit()
         cursor.close()
-        conn.close()
-        label = f"MySQL ({MYSQL_CONFIG['database']})" if is_mysql else f"SQLite ({os.path.basename(DB_PATH)})"
-        print(f"[Database] Ready: {label}")
+        print(f"[Database] Ready: {_backend_label(engine)}")
         return True
     except Exception as err:
         print(f"[Database Error] Initialization error: {err}")
         return False
+    finally:
+        conn.close()
 
 
 def insert_row(table_name, data_dict):
@@ -235,11 +343,12 @@ def insert_row(table_name, data_dict):
         insert_id = cursor.lastrowid
         conn.commit()
         cursor.close()
-        conn.close()
         return insert_id
     except Exception as err:
         print(f"[Database Error] Insert failed on {table_name}: {err}")
         return None
+    finally:
+        conn.close()
 
 
 def _run_select(query, params=None, single=False):
@@ -256,11 +365,12 @@ def _run_select(query, params=None, single=False):
         else:
             result = [_clean_row(r) for r in cursor.fetchall()]
         cursor.close()
-        conn.close()
         return result
     except Exception as err:
         print(f"[Database Error] Query failed: {err}")
         return None if single else []
+    finally:
+        conn.close()
 
 
 def fetch_all(query, params=None):
@@ -272,17 +382,59 @@ def fetch_one(query, params=None):
 
 
 def get_history_snapshot(limit=20):
+    # Fetch only the columns rendered on the dashboard using a single database connection.
     limit_n = max(1, min(int(limit), 100))
-    return {
-        "status": "success",
-        "database_backend": get_active_backend(),
-        "records": fetch_all(f"SELECT * FROM energy_analysis ORDER BY created_at DESC, id DESC LIMIT {limit_n}"),
-        "weather_records": fetch_all(f"SELECT * FROM weather_records ORDER BY fetched_at DESC, id DESC LIMIT {limit_n}"),
-        "solar_potential_records": fetch_all(
-            f"SELECT id, latitude, longitude, annual_psh, source, fetched_at FROM solar_potential_records ORDER BY fetched_at DESC, id DESC LIMIT {limit_n}"
-        ),
-        "prediction_logs": fetch_all(f"SELECT * FROM prediction_logs ORDER BY created_at DESC, id DESC LIMIT {limit_n}"),
-    }
+    conn, engine = get_connection()
+    if conn is None:
+        return {
+            "status": "success",
+            "database_backend": "Unavailable",
+            "records": [],
+            "weather_records": [],
+            "solar_potential_records": [],
+            "prediction_logs": [],
+        }
+
+    try:
+        cursor = conn.cursor(dictionary=True) if engine == "mysql" else conn.cursor()
+
+        def _fetch_rows(sql):
+            cursor.execute(sql)
+            return [_clean_row(r) for r in cursor.fetchall()]
+
+        return {
+            "status": "success",
+            "database_backend": _backend_label(engine),
+            "records": _fetch_rows(
+                "SELECT id, location, state, industry_type, recommendation, "
+                "recommended_capacity_kw, annual_savings, payback_years, created_at "
+                f"FROM energy_analysis ORDER BY created_at DESC, id DESC LIMIT {limit_n}"
+            ),
+            "weather_records": _fetch_rows(
+                "SELECT id, location, state, temperature, solar_radiation, cloud_cover, wind_speed, fetched_at "
+                f"FROM weather_records ORDER BY fetched_at DESC, id DESC LIMIT {limit_n}"
+            ),
+            "solar_potential_records": _fetch_rows(
+                "SELECT id, latitude, longitude, annual_psh, source, fetched_at "
+                f"FROM solar_potential_records ORDER BY fetched_at DESC, id DESC LIMIT {limit_n}"
+            ),
+            "prediction_logs": _fetch_rows(
+                "SELECT id, endpoint, capacity_kw, predicted_value, details, created_at "
+                f"FROM prediction_logs ORDER BY created_at DESC, id DESC LIMIT {limit_n}"
+            ),
+        }
+    except Exception as err:
+        print(f"[Database Error] History snapshot failed: {err}")
+        return {
+            "status": "success",
+            "database_backend": _backend_label(engine),
+            "records": [],
+            "weather_records": [],
+            "solar_potential_records": [],
+            "prediction_logs": [],
+        }
+    finally:
+        conn.close()
 
 
 def _run_delete(table_name, row_id=None):
@@ -302,11 +454,12 @@ def _run_delete(table_name, row_id=None):
             result = cursor.rowcount
         conn.commit()
         cursor.close()
-        conn.close()
         return result
     except Exception as err:
         print(f"[Database Error] Delete failed on {table_name}: {err}")
         return False if row_id is not None else 0
+    finally:
+        conn.close()
 
 
 def delete_history_row(table_name, row_id):

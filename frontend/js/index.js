@@ -15,13 +15,14 @@ const DEVIATION_PRESETS = {
 document.addEventListener("DOMContentLoaded", async () => {
     renderNavigation("index");
     renderLimitationsPanel();
+    showPageLoading("Connecting to solar server and loading dashboard...");
+
+    // Populate local calculations immediately before network calls settle.
+    onAmbientOrIrradChange(false);
+    syncAutoModTemp("dev", true);
 
     const loc = await detectLocationAutomatically();
-    loadDashboardData(loc);
-    onAmbientOrIrradChange(false);
-    loadDeviationReplay();
-    syncAutoModTemp("dev", true);
-    runDeviationCheck();
+    await loadDashboardData(loc);
 
     window.addEventListener("locationUpdated", (e) => {
         loadDashboardData(e.detail);
@@ -29,21 +30,36 @@ document.addEventListener("DOMContentLoaded", async () => {
 });
 
 async function loadDashboardData(loc) {
-    await Promise.allSettled([
+    showPageLoading("Loading live weather, forecast, and feasibility summary...");
+
+    // Tier 1: load primary above-the-fold cards first.
+    const tier1 = await Promise.allSettled([
         fetchWeatherAndSuitability(loc),
         fetchSolarSunHours(loc),
         fetchPredictionData(loc),
         fetchFeasibilitySummary(loc)
     ]);
-    loadStoredHistory();
+
+    const anyOk = tier1.some((r) => r.status === "fulfilled" && r.value === true);
+    if (anyOk) {
+        hidePageStatus();
+    } else {
+        showPageError("Could not reach the solar server right now. It may still be waking up.", () => loadDashboardData(loc));
+    }
+
+    // Tier 2: load charts, deviation check, and saved history right after main cards.
+    await Promise.allSettled([
+        loadDeviationReplay(),
+        runDeviationCheck(),
+        loadStoredHistory()
+    ]);
 }
 
 // 1. Live Site Weather and Suitability Score
 async function fetchWeatherAndSuitability(loc) {
     try {
-        const res = await fetch(`${API_BASE}/api/weather?lat=${loc.latitude}&lon=${loc.longitude}&city=${encodeURIComponent(loc.city)}&state=${encodeURIComponent(loc.state)}`);
-        const json = await res.json();
-        if (json.status !== "success") return;
+        const json = await fetchJson(`/api/weather?${buildLocationQuery(loc)}`);
+        if (json.status !== "success") return false;
 
         const curr = json.data.current;
         const suit = json.data.suitability;
@@ -66,21 +82,27 @@ async function fetchWeatherAndSuitability(loc) {
         else if (suit.category === "Moderate") badgeClass = "badge-warning";
         else if (suit.category === "Poor") badgeClass = "badge-danger";
         document.getElementById("suitability-badge-wrap").innerHTML = `<span class="badge ${badgeClass}">${suit.category}</span>`;
+        return true;
     } catch (err) {
         console.error("Failed to load weather data", err);
+        document.getElementById("suitability-cat").textContent = "Unavailable";
+        document.getElementById("suitability-summary").textContent = "Weather service did not respond.";
+        return false;
     }
 }
 
 // 1b. NASA POWER Monthly Peak Sun Hours Average
 async function fetchSolarSunHours(loc) {
     try {
-        const res = await fetch(`${API_BASE}/api/solar-potential?lat=${loc.latitude}&lon=${loc.longitude}`);
-        const json = await res.json();
+        const json = await fetchJson(`/api/solar-potential?lat=${loc.latitude}&lon=${loc.longitude}`);
         if (json.status === "success" && json.data) {
             document.getElementById("weather-psh").textContent = `Avg Sun: ${json.data.annual_average_peak_sun_hours} PSH`;
+            return true;
         }
+        return false;
     } catch (err) {
         console.error("Failed to load solar potential", err);
+        return false;
     }
 }
 
@@ -90,11 +112,8 @@ async function fetchPredictionData(loc, refreshHistory = false) {
     const cap = capSelect ? capSelect.value : 100;
 
     try {
-        const cityParam = encodeURIComponent(loc.city || "Hyderabad");
-        const stateParam = encodeURIComponent(loc.state || "Telangana");
-        const res = await fetch(`${API_BASE}/api/prediction?lat=${loc.latitude}&lon=${loc.longitude}&city=${cityParam}&state=${stateParam}&capacity=${cap}`);
-        const json = await res.json();
-        if (json.status !== "success") return;
+        const json = await fetchJson(`/api/prediction?${buildLocationQuery(loc)}&capacity=${cap}`);
+        if (json.status !== "success") return false;
 
         document.getElementById("pred-source-tag").innerHTML = renderSourceTag(json.source_label);
         document.getElementById("total-24h-yield").textContent = `${formatNumber(json.total_predicted_24h_kwh, 1)} kWh`;
@@ -107,8 +126,10 @@ async function fetchPredictionData(loc, refreshHistory = false) {
         if (refreshHistory) {
             await loadStoredHistory();
         }
+        return true;
     } catch (err) {
         console.error("Failed to load prediction data", err);
+        return false;
     }
 }
 
@@ -145,6 +166,7 @@ function renderForecastChart(hourlyData) {
             ]
         },
         options: {
+            animation: { duration: 150 },
             responsive: true,
             maintainAspectRatio: false,
             interaction: { mode: "index", intersect: false },
@@ -160,9 +182,8 @@ function renderForecastChart(hourlyData) {
 // 3. Solar Feasibility Summary Card
 async function fetchFeasibilitySummary(loc) {
     try {
-        const res = await fetch(`${API_BASE}/api/feasibility?lat=${loc.latitude}&lon=${loc.longitude}&city=${encodeURIComponent(loc.city)}&state=${encodeURIComponent(loc.state)}`);
-        const json = await res.json();
-        if (json.status !== "success") return;
+        const json = await fetchJson(`/api/feasibility?${buildLocationQuery(loc)}`);
+        if (json.status !== "success") return false;
 
         const rec = json.data.recommendation;
         const inputs = json.data.inputs;
@@ -179,14 +200,15 @@ async function fetchFeasibilitySummary(loc) {
         document.getElementById("rec-roi").textContent = isGridOnly ? "Grid supply optimal" : `ROI: ${formatNumber(rec.roi_percent, 1)}%`;
         document.getElementById("rec-summary-text").textContent = rec.summary;
         document.getElementById("rec-default-note").innerHTML =
-            `<strong>How is System Capacity calculated by default?</strong> This overview uses the default <strong>${escapeHtml(inputs.industry_type)}</strong> benchmark (<strong>${formatNumber(inputs.connected_load_kw, 0)} kW</strong> connected load, <strong>${formatNumber(inter.daily_demand_kwh, 0)} kWh/day</strong> demand). Using local NASA Peak Sun Hours (<strong>${inputs.peak_sun_hours}</strong>) and <strong>${Math.round(inputs.performance_ratio * 100)}%</strong> performance ratio, 100% solar size is <code>${formatNumber(inter.daily_demand_kwh, 1)} / (${inputs.peak_sun_hours} * ${inputs.performance_ratio}) = ${formatNumber(inter.base_100pct_capacity_kw, 1)} kW</code>. The system evaluates 25%, 50%, 75%, and 100% sizes and shows the best 25-year savings plan. To test a custom factory load, visit the <a href="feasibility.html" style="color: var(--primary); font-weight: 600; text-decoration: none;">Feasibility</a> page.`;
+            `<strong>How is System Capacity calculated by default?</strong> This overview uses the default <strong>${escapeHtml(inputs.industry_type)}</strong> benchmark (<strong>${formatNumber(inputs.connected_load_kw, 0)} kW</strong> connected load, <strong>${formatNumber(inter.daily_demand_kwh, 0)} kWh/day</strong> demand). Using local NASA Peak Sun Hours (<strong>${inputs.peak_sun_hours}</strong>) and <strong>${Math.round(inputs.performance_ratio * 100)}%</strong> performance ratio, 100% solar size is <code>${formatNumber(inter.daily_demand_kwh, 1)} / (${inputs.peak_sun_hours} * ${inputs.performance_ratio}) = ${formatNumber(inter.base_100pct_capacity_kw, 1)} kW</code>. The system evaluates 25%, 50%, 75%, and 100% sizes and shows the best 25-year savings plan. To test a custom factory load, visit the <a href="feasibility.html">Feasibility</a> page.`;
 
-        let confBadge = "badge-success";
-        if (rec.confidence === "Medium") confBadge = "badge-info";
-        else if (rec.confidence === "Low") confBadge = "badge-warning";
-        document.getElementById("confidence-badge-container").innerHTML = `<span class="badge ${confBadge}">Confidence: ${rec.confidence}</span>`;
+        document.getElementById("confidence-badge-container").innerHTML = renderConfidenceBadge(rec.confidence);
+        return true;
     } catch (err) {
         console.error("Failed to load feasibility summary", err);
+        document.getElementById("rec-decision").textContent = "Unavailable";
+        document.getElementById("rec-subtext").textContent = "Server request failed";
+        return false;
     }
 }
 
@@ -238,16 +260,18 @@ function onAmbientOrIrradChange(debouncedSave = false) {
     }
 }
 
-function onManualModTempChange() {
-    setModTempBadge("demo", true);
-    scheduleDemoSave();
+function onManualModTemp(prefix) {
+    setModTempBadge(prefix, true);
+    if (prefix === "demo") scheduleDemoSave();
+    else runDeviationCheck();
 }
 
-function resetAutoModTemp() {
-    clearTimeout(demoSaveTimer);
-    setModTempBadge("demo", false);
-    syncAutoModTemp("demo", true);
-    runSinglePointDemo(true);
+function resetAutoModTemp(prefix) {
+    if (prefix === "demo") clearTimeout(demoSaveTimer);
+    setModTempBadge(prefix, false);
+    syncAutoModTemp(prefix, true);
+    if (prefix === "demo") runSinglePointDemo(true);
+    else runDeviationCheck();
 }
 
 function onTimeChange() {
@@ -264,9 +288,7 @@ function setDemoPreset(temp, irrad, time) {
     document.getElementById("demo-temp").value = temp;
     document.getElementById("demo-irrad").value = irrad;
     document.getElementById("demo-time").value = time;
-    setModTempBadge("demo", false);
-    syncAutoModTemp("demo", true);
-    runSinglePointDemo(true);
+    resetAutoModTemp("demo");
 }
 
 async function runSinglePointDemo(shouldSave = true) {
@@ -292,8 +314,7 @@ async function runSinglePointDemo(shouldSave = true) {
     const modParam = modTempVal !== "" ? `&module_temp=${encodeURIComponent(modTempVal)}` : "";
     const saveParam = shouldSave ? "&save=1" : "&save=0";
     try {
-        const res = await fetch(`${API_BASE}/api/single-predict?ambient_temp=${temp}&irradiation=${irrad}&time_str=${timeVal}&capacity_kw=${cap}${modParam}${saveParam}`);
-        const json = await res.json();
+        const json = await fetchJson(`/api/single-predict?ambient_temp=${temp}&irradiation=${irrad}&time_str=${timeVal}&capacity_kw=${cap}${modParam}${saveParam}`);
         if (json.status === "success") {
             document.getElementById("demo-out-system-kw").textContent = `${formatNumber(json.predicted_system_ac_kw, 2)} kW`;
             document.getElementById("demo-out-capacity-subtext").textContent = isNight ? "Nighttime: Zero generation" : `For ${json.capacity_kw} kW system`;
@@ -311,8 +332,7 @@ async function runSinglePointDemo(shouldSave = true) {
 // 5. Deviation Analysis (Dashboard Only)
 async function loadDeviationReplay() {
     try {
-        const res = await fetch(`${API_BASE}/api/deviation?limit=60`);
-        const json = await res.json();
+        const json = await fetchJson("/api/deviation?limit=60");
         if (json.status !== "success") return;
 
         const data = json.data;
@@ -355,6 +375,7 @@ function renderDeviationChart(records) {
             ]
         },
         options: {
+            animation: { duration: 150 },
             responsive: true,
             maintainAspectRatio: false,
             interaction: { mode: "index", intersect: false },
@@ -374,17 +395,6 @@ function onDevInputChange(isTimeChange = false) {
     runDeviationCheck();
 }
 
-function onManualDevModTempChange() {
-    setModTempBadge("dev", true);
-    runDeviationCheck();
-}
-
-function resetDevAutoModTemp() {
-    setModTempBadge("dev", false);
-    syncAutoModTemp("dev", true);
-    runDeviationCheck();
-}
-
 async function runDeviationCheck() {
     const timeStr = document.getElementById("dev-time").value || "12:30";
     const irrad = parseFloat(document.getElementById("dev-irrad").value) || 0.0;
@@ -394,9 +404,8 @@ async function runDeviationCheck() {
     const modParam = (modTempEl && modTempEl.value !== "") ? `&module_temp=${encodeURIComponent(modTempEl.value)}` : "";
 
     try {
-        const url = `${API_BASE}/api/check-deviation?actual_kw=${actualKw}&ambient_temp=${temp}&irradiation=${irrad}&time_str=${encodeURIComponent(timeStr)}${modParam}`;
-        const res = await fetch(url);
-        const json = await res.json();
+        const url = `/api/check-deviation?actual_kw=${actualKw}&ambient_temp=${temp}&irradiation=${irrad}&time_str=${encodeURIComponent(timeStr)}${modParam}`;
+        const json = await fetchJson(url);
         if (json.status !== "success") return;
 
         const data = json.data;
@@ -435,9 +444,7 @@ function loadDeviationPreset(name) {
     document.getElementById("dev-irrad").value = p.irrad;
     document.getElementById("dev-temp").value = p.temp;
     document.getElementById("dev-actual").value = p.actual;
-    setModTempBadge("dev", false);
-    syncAutoModTemp("dev", true);
-    runDeviationCheck();
+    resetAutoModTemp("dev");
 }
 
 // 6. Saved Database Records Viewer & Delete Actions
@@ -494,14 +501,6 @@ const HISTORY_TABLES = {
     }
 };
 
-function escapeHtml(text) {
-    return String(text || "")
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
-}
-
 function selectHistoryTable(tableName) {
     if (!HISTORY_TABLES[tableName]) return;
     activeHistoryTable = tableName;
@@ -510,8 +509,7 @@ function selectHistoryTable(tableName) {
 
 async function loadStoredHistory() {
     try {
-        const res = await fetch(`${API_BASE}/api/history?limit=25`);
-        const json = await res.json();
+        const json = await fetchJson("/api/history?limit=25");
         if (json.status !== "success") return;
 
         cachedHistoryData = json;
@@ -531,6 +529,10 @@ async function loadStoredHistory() {
         renderHistoryTable();
     } catch (err) {
         console.error("Failed to load database history", err);
+        const bodyEl = document.getElementById("history-table-body");
+        if (bodyEl) {
+            bodyEl.innerHTML = `<tr><td colspan="6" style="text-align: center; color: var(--danger);">Could not load database records. Click Refresh to try again.</td></tr>`;
+        }
     }
 }
 

@@ -8,14 +8,20 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 
 async function loadModelMetrics() {
+    showPageLoading("Loading model evaluation metrics...");
     try {
-        const res = await fetch(`${API_BASE}/api/model-metrics`);
-        const json = await res.json();
+        const json = await fetchJson("/api/model-metrics");
         if (json.status === "success" && json.final_test_evaluation) {
+            hidePageStatus();
             applyMetrics(json.models_comparison, json.final_test_evaluation);
         }
     } catch (err) {
         console.error("Failed to fetch model metrics", err);
+        showPageError("Could not load model benchmark metrics right now.", loadModelMetrics);
+        const tbody = document.getElementById("metrics-table-body");
+        if (tbody) {
+            tbody.innerHTML = `<tr><td colspan="4" style="text-align: center; color: var(--danger);">Failed to load model metrics. Click Retry above.</td></tr>`;
+        }
     }
 }
 
@@ -67,6 +73,7 @@ function renderMAEChart(models) {
             ]
         },
         options: {
+            animation: { duration: 150 },
             responsive: true,
             maintainAspectRatio: false,
             scales: {

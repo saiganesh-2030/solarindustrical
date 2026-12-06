@@ -1,10 +1,12 @@
 # Solar potential climatology service using NASA POWER API.
 
 import json
+import threading
 import httpx
 from config import API_URLS, HTTP_HEADERS
 from database import fetch_one, insert_row
 
+_nasa_lock = threading.Lock()
 _nasa_cache = {}
 
 DEFAULT_MONTHLY_INSOLATION = {
@@ -30,15 +32,9 @@ def _save_solar_record(latitude, longitude, annual_psh, monthly_values, source):
 def fetch_solar_potential(latitude, longitude, log_to_db=True):
     # Return 12 monthly solar insolation averages (kWh/m2/day) and annual average Peak Sun Hours.
     cache_key = f"{round(latitude, 2)},{round(longitude, 2)}"
-    if cache_key in _nasa_cache:
-        cached = _nasa_cache[cache_key]
-        if log_to_db:
-            _save_solar_record(
-                latitude, longitude,
-                cached["annual_average_peak_sun_hours"],
-                cached["monthly_radiation_kwh_m2_day"],
-                cached["source"],
-            )
+    with _nasa_lock:
+        cached = _nasa_cache.get(cache_key)
+    if cached is not None:
         return cached
 
     params = {
@@ -75,7 +71,8 @@ def fetch_solar_potential(latitude, longitude, log_to_db=True):
                 "source": "NASA POWER Climatology API",
                 "source_label": "HISTORICAL API",
             }
-            _nasa_cache[cache_key] = result
+            with _nasa_lock:
+                _nasa_cache[cache_key] = result
             if log_to_db:
                 _save_solar_record(latitude, longitude, annual_psh, monthly_values, "NASA POWER Climatology API")
             return result
@@ -111,5 +108,6 @@ def fetch_solar_potential(latitude, longitude, log_to_db=True):
         "source": "Central India Benchmark Solar Insolation",
         "source_label": "BENCHMARK ESTIMATE",
     }
-    _nasa_cache[cache_key] = fallback
+    with _nasa_lock:
+        _nasa_cache[cache_key] = fallback
     return fallback

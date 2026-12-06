@@ -13,6 +13,7 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 
 async function loadComparison(loc) {
+    showPageLoading("Loading 25-year solar comparison...");
     try {
         let extraParams = "";
         try {
@@ -23,9 +24,9 @@ async function loadComparison(loc) {
             }
         } catch (e) {}
 
-        const res = await fetch(`${API_BASE}/api/feasibility?lat=${loc.latitude}&lon=${loc.longitude}&city=${encodeURIComponent(loc.city)}&state=${encodeURIComponent(loc.state)}${extraParams}`);
-        const json = await res.json();
+        const json = await fetchJson(`/api/feasibility?${buildLocationQuery(loc)}${extraParams}`);
         if (json.status !== "success") return;
+        hidePageStatus();
 
         const data = json.data;
         const grid = data.options_comparison.grid_only;
@@ -56,6 +57,7 @@ async function loadComparison(loc) {
         renderCumulativeChart(hybrid, smax);
     } catch (err) {
         console.error("Failed to load options comparison", err);
+        showPageError("Could not load options comparison right now.", () => loadComparison(loc));
     }
 }
 
@@ -78,6 +80,7 @@ function renderCostBarChart(grid, hybrid, smax) {
             ]
         },
         options: {
+            animation: { duration: 150 },
             responsive: true,
             maintainAspectRatio: false,
             scales: {
@@ -127,6 +130,7 @@ function renderCumulativeChart(hybrid, smax) {
             ]
         },
         options: {
+            animation: { duration: 150 },
             responsive: true,
             maintainAspectRatio: false,
             interaction: { mode: "index", intersect: false },

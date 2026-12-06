@@ -2,6 +2,7 @@
 
 import math
 import os
+import threading
 from datetime import datetime
 import joblib
 import pandas as pd
@@ -9,6 +10,7 @@ from config import ASSUMPTIONS, MODELS_DIR
 
 MODEL_PATH = os.path.join(MODELS_DIR, "random_forest.pkl")
 _model = None
+_model_lock = threading.Lock()
 
 MODEL_METRICS = {
     "academic_note": "MAE, RMSE, and R2 are evaluation metrics used to measure error and variance explanation. They are not predictive models.",
@@ -46,11 +48,14 @@ MODEL_METRICS = {
 
 
 def get_model():
+    # Double-checked lock guarantees the Random Forest model loads only once.
     global _model
     if _model is None:
-        if not os.path.exists(MODEL_PATH):
-            raise FileNotFoundError(f"Model file not found at {MODEL_PATH}")
-        _model = joblib.load(MODEL_PATH)
+        with _model_lock:
+            if _model is None:
+                if not os.path.exists(MODEL_PATH):
+                    raise FileNotFoundError(f"Model file not found at {MODEL_PATH}")
+                _model = joblib.load(MODEL_PATH)
     return _model
 
 
@@ -80,25 +85,42 @@ def estimate_module_temperature(ambient_temperature, irradiation):
     return max(float(ambient_temperature), float(est))
 
 
+def predict_ac_power_batch(records):
+    # Run one vectorized model.predict() call for many timestamps instead of looping single rows.
+    results = [0.0] * len(records)
+    active_indices = []
+    feature_rows = []
+
+    for idx, (timestamp, ambient_temperature, module_temperature, irradiation) in enumerate(records):
+        hour, minute = timestamp.hour, timestamp.minute
+        irrad = float(irradiation)
+        if is_nighttime(hour, minute) or irrad <= 0.0001:
+            continue
+
+        minutes = hour * 60 + minute
+        amb = float(ambient_temperature)
+        mod = estimate_module_temperature(amb, irrad) if module_temperature is None else float(module_temperature)
+        active_indices.append(idx)
+        feature_rows.append({
+            "TIME_SIN": math.sin(2.0 * math.pi * minutes / 1440.0),
+            "TIME_COS": math.cos(2.0 * math.pi * minutes / 1440.0),
+            "AMBIENT_TEMPERATURE": amb,
+            "MODULE_TEMPERATURE": mod,
+            "IRRADIATION": irrad,
+        })
+
+    if feature_rows:
+        model = get_model()
+        raw_preds = model.predict(pd.DataFrame(feature_rows))
+        for idx, pred in zip(active_indices, raw_preds):
+            results[idx] = float(max(0.0, pred))
+
+    return results
+
+
 def predict_ac_power(timestamp, ambient_temperature, module_temperature=None, irradiation=0.0):
     # Predict AC power (kW) using ['TIME_SIN', 'TIME_COS', 'AMBIENT_TEMPERATURE', 'MODULE_TEMPERATURE', 'IRRADIATION'].
-    model = get_model()
-    hour, minute = timestamp.hour, timestamp.minute
-    if is_nighttime(hour, minute) or irradiation <= 0.0001:
-        return 0.0
-
-    minutes = hour * 60 + minute
-    if module_temperature is None:
-        module_temperature = estimate_module_temperature(ambient_temperature, irradiation)
-
-    input_df = pd.DataFrame([{
-        "TIME_SIN": math.sin(2.0 * math.pi * minutes / 1440.0),
-        "TIME_COS": math.cos(2.0 * math.pi * minutes / 1440.0),
-        "AMBIENT_TEMPERATURE": float(ambient_temperature),
-        "MODULE_TEMPERATURE": float(module_temperature),
-        "IRRADIATION": float(irradiation),
-    }])
-    return float(max(0.0, model.predict(input_df)[0]))
+    return predict_ac_power_batch([(timestamp, ambient_temperature, module_temperature, irradiation)])[0]
 
 
 def calculate_yield_fraction(predicted_ac):
@@ -109,15 +131,21 @@ def calculate_yield_fraction(predicted_ac):
 
 
 def predict_hourly_forecast(hourly_weather, capacity_kw):
-    # Predict next 48-hour generation scaled to target factory capacity.
-    predictions = []
+    # Predict next 48-hour generation in one batch call scaled to target factory capacity.
+    meta = []
+    batch_records = []
     for item in hourly_weather:
         amb_temp = float(item["temperature"])
         irrad = float(item["model_irradiation_kwm2"])
         time_str = item["time"]
         h, m = parse_time_str(time_str.split("T")[1])
         mod_temp = estimate_module_temperature(amb_temp, irrad)
-        pred_raw = predict_ac_power(datetime(2020, 6, 15, h, m), amb_temp, mod_temp, irrad)
+        meta.append((item, amb_temp, irrad, time_str, h, mod_temp))
+        batch_records.append((datetime(2020, 6, 15, h, m), amb_temp, mod_temp, irrad))
+
+    preds_raw = predict_ac_power_batch(batch_records)
+    predictions = []
+    for (item, amb_temp, irrad, time_str, h, mod_temp), pred_raw in zip(meta, preds_raw):
         yield_frac = calculate_yield_fraction(pred_raw)
         predictions.append({
             "time": time_str,
@@ -133,24 +161,19 @@ def predict_hourly_forecast(hourly_weather, capacity_kw):
 
 
 def predict_single_point(ambient_temp, irradiation_raw, hour, minute, capacity_kw, module_temp=None):
-    # Predict output for one custom environmental operating point.
+    # Predict AC power for one user-entered weather and time operating point.
     irrad_kwm2 = to_kw_per_m2(irradiation_raw)
     is_night = is_nighttime(hour, minute)
     is_custom_mod = module_temp is not None and str(module_temp).strip() not in {"", "null", "undefined"}
 
-    if is_custom_mod:
-        mod_temp = float(module_temp)
-    elif is_night or irrad_kwm2 <= 0.0001:
-        mod_temp = ambient_temp
-    else:
-        mod_temp = estimate_module_temperature(ambient_temp, irrad_kwm2)
-
     if is_night or irrad_kwm2 <= 0.0001:
+        mod_temp = float(module_temp) if is_custom_mod else ambient_temp
         irrad_kwm2 = 0.0
         predicted_utility_ac = 0.0
         yield_frac = 0.0
         predicted_system_ac = 0.0
     else:
+        mod_temp = float(module_temp) if is_custom_mod else estimate_module_temperature(ambient_temp, irrad_kwm2)
         predicted_utility_ac = predict_ac_power(datetime(2020, 6, 15, hour, minute), ambient_temp, mod_temp, irrad_kwm2)
         yield_frac = calculate_yield_fraction(predicted_utility_ac)
         predicted_system_ac = round(yield_frac * capacity_kw, 2)

@@ -4,8 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Options Comparison - Industrial Solar System</title>
-    <link rel="stylesheet" href="css/style.css">
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link rel="stylesheet" href="css/style.css?v=5.1">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js" defer></script>
 </head>
 <body>
     <div id="navbar-container"></div>
@@ -19,14 +19,14 @@
         <!-- 3-Way Summary Cards -->
         <div class="grid-3" style="margin-bottom: 1.5rem;">
             <!-- Grid Only -->
-            <div class="card" style="border-top: 4px solid var(--text-muted);">
+            <div class="card card-top-muted">
                 <div class="card-header">
                     <span class="card-title">Option 1: GRID ONLY</span>
                     <span class="source-tag historical-api">BASELINE</span>
                 </div>
-                <div style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 0.75rem;">
+                <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 0.75rem;">
                     100% utility power. Zero upfront cost, highest annual electricity bill.
-                </div>
+                </p>
                 <div class="stat-card" style="margin-bottom: 0.5rem;">
                     <div class="stat-label">Annual Grid Bill</div>
                     <div id="grid-cost-val" class="stat-value" style="color: var(--danger);">--</div>
@@ -42,14 +42,14 @@
             </div>
 
             <!-- Hybrid Option -->
-            <div class="card" style="border-top: 4px solid var(--primary);">
+            <div class="card card-top-primary">
                 <div class="card-header">
                     <span class="card-title" id="hybrid-title">Option 2: HYBRID</span>
                     <span id="hybrid-opt-badge" class="badge badge-success">OPTIMAL</span>
                 </div>
-                <div style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 0.75rem;">
+                <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 0.75rem;">
                     Balanced solar size focused on daytime self-use with minimal excess export.
-                </div>
+                </p>
                 <div class="stat-card" style="margin-bottom: 0.5rem;">
                     <div class="stat-label">Annual Energy Cost</div>
                     <div id="hybrid-cost-val" class="stat-value" style="color: var(--primary);">--</div>
@@ -65,14 +65,14 @@
             </div>
 
             <!-- Solar-Max Option -->
-            <div class="card" style="border-top: 4px solid var(--solar-amber);">
+            <div class="card card-top-amber">
                 <div class="card-header">
                     <span class="card-title">Option 3: SOLAR-MAX (100%)</span>
                     <span class="badge badge-warning">FULL SIZING</span>
                 </div>
-                <div style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 0.75rem;">
+                <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 0.75rem;">
                     Full capacity matching total daily factory demand.
-                </div>
+                </p>
                 <div class="stat-card" style="margin-bottom: 0.5rem;">
                     <div class="stat-label">Annual Energy Cost</div>
                     <div id="solarmax-cost-val" class="stat-value" style="color: var(--solar-amber);">--</div>
@@ -95,7 +95,7 @@
                     <span class="card-title">Annual Electricity Expense</span>
                     <span class="source-tag model-prediction">ANNUAL BILL</span>
                 </div>
-                <div style="height: 300px; position: relative;">
+                <div class="chart-box tall">
                     <canvas id="annual-cost-chart"></canvas>
                 </div>
             </div>
@@ -105,7 +105,7 @@
                     <span class="card-title">25-Year Cumulative Net Savings</span>
                     <span class="source-tag model-prediction">CASHFLOW</span>
                 </div>
-                <div style="height: 300px; position: relative;">
+                <div class="chart-box tall">
                     <canvas id="cumulative-savings-chart"></canvas>
                 </div>
             </div>
@@ -116,7 +116,7 @@
         Industrial Solar Power Prediction and Energy Feasibility System
     </footer>
 
-    <script src="js/common.js?v=4.1"></script>
-    <script src="js/comparison.js?v=4.1"></script>
+    <script src="js/common.js?v=5.1" defer></script>
+    <script src="js/comparison.js?v=5.1" defer></script>
 </body>
 </html>

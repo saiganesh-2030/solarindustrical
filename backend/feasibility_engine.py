@@ -3,13 +3,22 @@
 import csv
 import json
 import os
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from config import ASSUMPTIONS, DATA_DIR
 from database import fetch_one, insert_row
-from model_service import calculate_yield_fraction, predict_ac_power
+from model_service import calculate_yield_fraction, predict_ac_power_batch
 from solar_potential_service import fetch_solar_potential
 from tariff_service import get_all_tariffs, get_tariff_for_state
+
+_benchmark_lock = threading.Lock()
+_cost_per_kw_cache = None
+_industry_benchmark_cache = {}
+_states_cache = None
+_states_cache_expires_at = 0.0
+STATES_CACHE_TTL_SECONDS = 3600
 
 STATE_LOCATIONS = {
     "Telangana": {"lat": 17.3850, "lon": 78.4867},
@@ -31,16 +40,37 @@ STATE_LOCATIONS = {
 
 
 def get_cost_per_kw():
+    global _cost_per_kw_cache
+    with _benchmark_lock:
+        if _cost_per_kw_cache is not None:
+            return _cost_per_kw_cache
+
     db_row = fetch_one("SELECT cost_per_kw FROM cost_benchmarks WHERE region LIKE ? LIMIT 1", ("%National Average%",))
-    return float(db_row["cost_per_kw"]) if db_row and db_row.get("cost_per_kw") else ASSUMPTIONS["default_cost_per_kw"]
+    cost = float(db_row["cost_per_kw"]) if db_row and db_row.get("cost_per_kw") else ASSUMPTIONS["default_cost_per_kw"]
+    with _benchmark_lock:
+        _cost_per_kw_cache = cost
+    return cost
+
+
+def _copy_benchmark(item):
+    copied = dict(item)
+    copied["hourly_profile"] = list(item["hourly_profile"])
+    return copied
 
 
 def get_industry_benchmark(industry_type=None):
-    # Fetch benchmark load (kW) and 24-hour demand curve from DB, then CSV, then default.
+    # Fetch benchmark load (kW) and 24-hour demand curve from cache, DB, CSV, or default.
+    cache_key = (industry_type or "").strip().lower()
+    with _benchmark_lock:
+        cached = _industry_benchmark_cache.get(cache_key)
+        if cached is not None:
+            return _copy_benchmark(cached)
+
+    result = None
     if industry_type:
         row = fetch_one("SELECT * FROM industry_benchmarks WHERE industry_type = ?", (industry_type,))
         if row:
-            return {
+            result = {
                 "industry_type": row["industry_type"],
                 "description": row["description"],
                 "connected_load_kw": float(row["connected_load_kw"]),
@@ -48,53 +78,64 @@ def get_industry_benchmark(industry_type=None):
                 "source_note": row["source_note"],
             }
 
-    csv_path = os.path.join(DATA_DIR, "industry_benchmarks.csv")
-    if os.path.exists(csv_path):
-        with open(csv_path, "r", encoding="utf-8") as f:
-            for row in csv.DictReader(f):
-                if not industry_type or row["industry_type"].lower() == industry_type.lower():
-                    return {
-                        "industry_type": row["industry_type"],
-                        "description": row["description"],
-                        "connected_load_kw": float(row["connected_load_kw"]),
-                        "hourly_profile": json.loads(row["hourly_profile_json"]),
-                        "source_note": row["source_note"],
-                    }
+    if result is None:
+        csv_path = os.path.join(DATA_DIR, "industry_benchmarks.csv")
+        if os.path.exists(csv_path):
+            with open(csv_path, "r", encoding="utf-8") as f:
+                for row in csv.DictReader(f):
+                    if not industry_type or row["industry_type"].lower() == industry_type.lower():
+                        result = {
+                            "industry_type": row["industry_type"],
+                            "description": row["description"],
+                            "connected_load_kw": float(row["connected_load_kw"]),
+                            "hourly_profile": json.loads(row["hourly_profile_json"]),
+                            "source_note": row["source_note"],
+                        }
+                        break
 
-    return {
-        "industry_type": "Light Manufacturing",
-        "description": "Component assembly and packaging unit operating daytime shift",
-        "connected_load_kw": 250.0,
-        "hourly_profile": [
-            0.15, 0.15, 0.15, 0.15, 0.15, 0.18, 0.25, 0.45,
-            0.88, 0.92, 0.95, 0.90, 0.85, 0.90, 0.92, 0.95,
-            0.90, 0.85, 0.50, 0.30, 0.20, 0.18, 0.15, 0.15,
-        ],
-        "source_note": "BENCHMARK ESTIMATE, not measured factory data",
-    }
+    if result is None:
+        result = {
+            "industry_type": "Light Manufacturing",
+            "description": "Component assembly and packaging unit operating daytime shift",
+            "connected_load_kw": 250.0,
+            "hourly_profile": [
+                0.15, 0.15, 0.15, 0.15, 0.15, 0.18, 0.25, 0.45,
+                0.88, 0.92, 0.95, 0.90, 0.85, 0.90, 0.92, 0.95,
+                0.90, 0.85, 0.50, 0.30, 0.20, 0.18, 0.15, 0.15,
+            ],
+            "source_note": "BENCHMARK ESTIMATE, not measured factory data",
+        }
+
+    with _benchmark_lock:
+        _industry_benchmark_cache[cache_key] = _copy_benchmark(result)
+    return _copy_benchmark(result)
 
 
 def generate_hourly_yield_profile(weather_hourly=None):
-    # Build 24-hour normalized solar generation (kWh per 1 kW solar) using the ML model.
-    yield_profile = []
+    # Build 24-hour normalized solar generation (kWh per 1 kW solar) using one ML batch call.
+    yield_profile = [0.0] * 24
+    batch_indices = []
+    batch_records = []
+
     if weather_hourly and len(weather_hourly) >= 24:
-        for item in weather_hourly[:24]:
+        for idx, item in enumerate(weather_hourly[:24]):
             irrad = float(item["model_irradiation_kwm2"])
             if irrad > 0.001:
                 hour_ts = datetime.strptime(item["time"].split("+")[0], "%Y-%m-%dT%H:%M")
-                pred_ac = predict_ac_power(hour_ts, item["temperature"], irradiation=irrad)
-                yield_profile.append(round(calculate_yield_fraction(pred_ac), 4))
-            else:
-                yield_profile.append(0.0)
-        return yield_profile
+                batch_indices.append(idx)
+                batch_records.append((hour_ts, item["temperature"], None, irrad))
+    else:
+        for h in range(24):
+            if 6 <= h <= 18:
+                irrad = 0.85 * max(0.0, 1.0 - abs(h - 12.5) / 6.0)
+                batch_indices.append(h)
+                batch_records.append((datetime(2020, 6, 15, h, 0), 32.0, None, irrad))
 
-    for h in range(24):
-        if 6 <= h <= 18:
-            irrad = 0.85 * max(0.0, 1.0 - abs(h - 12.5) / 6.0)
-            pred_ac = predict_ac_power(datetime(2020, 6, 15, h, 0), 32.0, irradiation=irrad)
-            yield_profile.append(round(calculate_yield_fraction(pred_ac), 4))
-        else:
-            yield_profile.append(0.0)
+    if batch_records:
+        preds = predict_ac_power_batch(batch_records)
+        for idx, pred_ac in zip(batch_indices, preds):
+            yield_profile[idx] = round(calculate_yield_fraction(pred_ac), 4)
+
     return yield_profile
 
 
@@ -338,6 +379,12 @@ def run_feasibility_analysis(location_info, weather_data=None, industry_type=Non
 
 def compute_states_comparison():
     # Rank Indian states by industrial solar payback period for a 100 kW reference system.
+    global _states_cache, _states_cache_expires_at
+    now = time.monotonic()
+    with _benchmark_lock:
+        if _states_cache is not None and now < _states_cache_expires_at:
+            return {**_states_cache, "ranked_states": [dict(r) for r in _states_cache["ranked_states"]]}
+
     cost_per_kw = get_cost_per_kw()
     tariffs = get_all_tariffs()
     ref_kw = 100.0
@@ -346,7 +393,7 @@ def compute_states_comparison():
         coords = STATE_LOCATIONS.get(t["state"], {"lat": 20.5937, "lon": 78.9629})
         return fetch_solar_potential(coords["lat"], coords["lon"], log_to_db=False)["annual_average_peak_sun_hours"]
 
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    with ThreadPoolExecutor(max_workers=15) as pool:
         psh_values = list(pool.map(_fetch_psh, tariffs))
 
     results = []
@@ -376,8 +423,12 @@ def compute_states_comparison():
     for idx, item in enumerate(ranked):
         item["rank"] = idx + 1 if item["payback_years"] is not None else "-"
 
-    return {
+    result = {
         "reference_system_kw": ref_kw,
         "cost_per_kw": cost_per_kw,
         "ranked_states": ranked,
     }
+    with _benchmark_lock:
+        _states_cache = result
+        _states_cache_expires_at = time.monotonic() + STATES_CACHE_TTL_SECONDS
+    return {**result, "ranked_states": [dict(r) for r in ranked]}

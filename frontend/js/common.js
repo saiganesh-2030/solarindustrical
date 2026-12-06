@@ -32,12 +32,103 @@ function saveLocation(loc) {
     window.dispatchEvent(new CustomEvent("locationUpdated", { detail: loc }));
 }
 
+async function fetchJson(path, options) {
+    const res = await fetch(`${API_BASE}${path}`, options);
+    let data = null;
+    try {
+        data = await res.json();
+    } catch (e) {
+        data = null;
+    }
+    if (!res.ok) {
+        throw new Error((data && data.message) ? data.message : `Request failed (HTTP ${res.status})`);
+    }
+    if (!data) {
+        throw new Error("Invalid server response");
+    }
+    return data;
+}
+
+function getStatusBanner() {
+    let banner = document.getElementById("page-status-banner");
+    if (banner) return banner;
+    const main = document.querySelector("main.main-container");
+    if (!main) return null;
+    banner = document.createElement("div");
+    banner.id = "page-status-banner";
+    banner.className = "status-banner hidden";
+    banner.setAttribute("role", "status");
+    main.insertBefore(banner, main.firstChild);
+    return banner;
+}
+
+function showPageLoading(message = "Loading solar dashboard data...") {
+    const banner = getStatusBanner();
+    if (!banner) return;
+    banner.className = "status-banner";
+    banner.innerHTML = `<span class="loading-spinner" aria-hidden="true"></span><span>${escapeHtml(message)}</span>`;
+}
+
+function hidePageStatus() {
+    const banner = document.getElementById("page-status-banner");
+    if (banner) banner.className = "status-banner hidden";
+}
+
+function showPageError(message, onRetry) {
+    const banner = getStatusBanner();
+    if (!banner) return;
+    banner.className = "status-banner error";
+    banner.innerHTML = `<span>${escapeHtml(message)}</span>`;
+    if (typeof onRetry === "function") {
+        const btn = document.createElement("button");
+        btn.className = "btn-sm";
+        btn.textContent = "Retry";
+        btn.style.marginLeft = "auto";
+        btn.addEventListener("click", onRetry);
+        banner.appendChild(btn);
+    }
+}
+
+function buildLocationQuery(loc) {
+    const city = encodeURIComponent(loc.city || "Hyderabad");
+    const state = encodeURIComponent(loc.state || "Telangana");
+    return `lat=${loc.latitude}&lon=${loc.longitude}&city=${city}&state=${state}`;
+}
+
+function escapeHtml(text) {
+    return String(text || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+}
+
+function renderConfidenceBadge(confidence) {
+    let badgeClass = "badge-success";
+    if (confidence === "Medium") badgeClass = "badge-info";
+    else if (confidence === "Low") badgeClass = "badge-warning";
+    return `<span class="badge ${badgeClass}">Confidence: ${escapeHtml(confidence)}</span>`;
+}
+
+function requestBrowserPosition(timeoutMs = 2500) {
+    return new Promise((resolve, reject) => {
+        if (!("geolocation" in navigator)) {
+            reject(new Error("Browser geolocation unavailable"));
+            return;
+        }
+        navigator.geolocation.getCurrentPosition(resolve, reject, {
+            timeout: timeoutMs,
+            maximumAge: 300000
+        });
+    });
+}
+
 async function resolveAndSaveGps(pos) {
     const lat = pos.coords.latitude;
     const lon = pos.coords.longitude;
-    const res = await fetch(`${API_BASE}/api/location?lat=${lat}&lon=${lon}`);
-    const data = await res.json();
+    const data = await fetchJson(`/api/location?lat=${lat}&lon=${lon}`);
     if (data.status !== "success") throw new Error("Location lookup failed");
+
     const loc = {
         latitude: lat,
         longitude: lon,
@@ -56,30 +147,15 @@ async function detectLocationAutomatically() {
         return getCurrentLocation();
     }
 
-    return new Promise((resolve) => {
-        if ("geolocation" in navigator) {
-            navigator.geolocation.getCurrentPosition(
-                async (position) => {
-                    try {
-                        return resolve(await resolveAndSaveGps(position));
-                    } catch (err) {
-                        console.warn("Reverse geocode failed, falling back to IP lookup", err);
-                    }
-                    fallbackToIP(resolve);
-                },
-                () => fallbackToIP(resolve),
-                { timeout: 5000 }
-            );
-        } else {
-            fallbackToIP(resolve);
-        }
-    });
-}
-
-async function fallbackToIP(resolve) {
     try {
-        const res = await fetch(`${API_BASE}/api/location`);
-        const data = await res.json();
+        const pos = await requestBrowserPosition();
+        return await resolveAndSaveGps(pos);
+    } catch (err) {
+        // Fall back to IP geolocation if GPS is unavailable or denied.
+    }
+
+    try {
+        const data = await fetchJson("/api/location");
         if (data.status === "success") {
             const loc = {
                 latitude: data.latitude,
@@ -91,13 +167,14 @@ async function fallbackToIP(resolve) {
                 source_label: data.source_label
             };
             saveLocation(loc);
-            return resolve(loc);
+            return loc;
         }
     } catch (e) {
         console.warn("IP geolocation fallback failed", e);
     }
+
     saveLocation(DEFAULT_LOCATION);
-    resolve(DEFAULT_LOCATION);
+    return DEFAULT_LOCATION;
 }
 
 function updateLocationDisplay() {
@@ -225,22 +302,27 @@ async function searchLocation() {
     list.innerHTML = `<div style="padding: 0.5rem; font-size: 0.85rem; color: var(--text-muted);">Searching...</div>`;
 
     try {
-        const res = await fetch(`${API_BASE}/api/location?search=${encodeURIComponent(query)}`);
-        const data = await res.json();
-        if (data.results && data.results.length > 0) {
-            list.innerHTML = data.results.map(item => {
-                const safeName = String(item.name || "").replace(/'/g, "\\'");
-                const safeState = String(item.state || "").replace(/'/g, "\\'");
-                return `
-                <div onclick="selectSearchedLocation(${item.latitude}, ${item.longitude}, '${safeName}', '${safeState}')"
-                     style="padding: 0.5rem; border-bottom: 1px solid #f1f5f9; cursor: pointer; font-size: 0.85rem;"
-                     onmouseover="this.style.backgroundColor='#f8fafc'" onmouseout="this.style.backgroundColor='transparent'">
-                    <strong>${item.name}</strong>, <span style="color: var(--text-secondary);">${item.state} (${item.country})</span>
-                </div>`;
-            }).join("");
-        } else {
+        const data = await fetchJson(`/api/location?search=${encodeURIComponent(query)}`);
+        const results = data.results || [];
+        if (results.length === 0) {
             list.innerHTML = `<div style="padding: 0.5rem; font-size: 0.85rem; color: var(--text-muted);">No matching locations found.</div>`;
+            return;
         }
+
+        list.innerHTML = results.map((item, idx) => `
+            <div class="search-result-item" data-idx="${idx}"
+                 style="padding: 0.5rem; border-bottom: 1px solid #f1f5f9; cursor: pointer; font-size: 0.85rem;"
+                 onmouseover="this.style.backgroundColor='#f8fafc'" onmouseout="this.style.backgroundColor='transparent'">
+                <strong>${escapeHtml(item.name)}</strong>, <span style="color: var(--text-secondary);">${escapeHtml(item.state)} (${escapeHtml(item.country)})</span>
+            </div>`
+        ).join("");
+
+        list.querySelectorAll(".search-result-item").forEach((rowEl) => {
+            rowEl.addEventListener("click", () => {
+                const chosen = results[Number(rowEl.dataset.idx)];
+                selectSearchedLocation(chosen.latitude, chosen.longitude, chosen.name, chosen.state);
+            });
+        });
     } catch (err) {
         list.innerHTML = `<div style="padding: 0.5rem; font-size: 0.85rem; color: var(--danger);">Search error. Please try again.</div>`;
     }
@@ -259,19 +341,14 @@ function selectSearchedLocation(lat, lon, city, state) {
     closeLocationModal();
 }
 
-function useBrowserGPS() {
-    if (!("geolocation" in navigator)) return;
-    navigator.geolocation.getCurrentPosition(
-        async (pos) => {
-            try {
-                await resolveAndSaveGps(pos);
-                closeLocationModal();
-            } catch (e) {
-                alert("GPS coordinates resolved, but location lookup failed.");
-            }
-        },
-        () => alert("Location permission denied.")
-    );
+async function useBrowserGPS() {
+    try {
+        const pos = await requestBrowserPosition();
+        await resolveAndSaveGps(pos);
+        closeLocationModal();
+    } catch (err) {
+        alert(err.code === 1 ? "Location permission denied." : "Could not resolve GPS location.");
+    }
 }
 
 function formatINR(val) {

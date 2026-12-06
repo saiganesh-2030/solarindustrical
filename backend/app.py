@@ -3,8 +3,9 @@
 import os
 import sys
 from typing import Optional
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -15,13 +16,14 @@ from database import clear_history_table, delete_history_row, get_history_snapsh
 from deviation_service import evaluate_manual_deviation, run_deviation_replay
 from feasibility_engine import compute_states_comparison, run_feasibility_analysis
 from location_service import get_location_from_ip, reverse_geocode_nominatim, search_locations_open_meteo
-from model_service import MODEL_METRICS, parse_time_str, predict_hourly_forecast, predict_single_point, to_kw_per_m2
+from model_service import MODEL_METRICS, get_model, parse_time_str, predict_hourly_forecast, predict_single_point, to_kw_per_m2
 from solar_potential_service import fetch_solar_potential
 from weather_service import fetch_weather
 
 FRONTEND_DIR = os.path.join(BASE_DIR, "frontend")
 
 app = FastAPI(title="Industrial Solar Power Prediction System")
+app.add_middleware(GZipMiddleware, minimum_size=500)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -29,10 +31,23 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+@app.middleware("http")
+async def add_static_cache_headers(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith(("/css/", "/js/")):
+        response.headers["Cache-Control"] = "public, max-age=86400"
+    return response
+
 try:
     init_db()
 except Exception as e:
     print(f"[Startup Notice] Database initialization skipped: {e}")
+
+try:
+    get_model()
+except Exception as e:
+    print(f"[Startup Notice] ML model preload skipped: {e}")
 
 
 @app.get("/api/location")

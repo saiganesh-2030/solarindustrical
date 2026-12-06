@@ -100,15 +100,19 @@ async function loadFeasibilityAnalysis(loc) {
     localStorage.setItem("solar_feasibility_prefs", JSON.stringify({ industry, connected_load_kw: capVal }));
     const capParam = capVal ? `&connected_load_kw=${encodeURIComponent(capVal)}` : "";
 
+    if (!baseData) {
+        showPageLoading("Calculating solar sizing, savings, and payback...");
+    }
+
     if (activeController) activeController.abort();
     activeController = new AbortController();
 
     try {
-        const url = `${API_BASE}/api/feasibility?lat=${loc.latitude}&lon=${loc.longitude}&city=${encodeURIComponent(loc.city)}&state=${encodeURIComponent(loc.state)}&industry=${encodeURIComponent(industry)}${capParam}`;
-        const res = await fetch(url, { signal: activeController.signal });
-        const json = await res.json();
+        const url = `/api/feasibility?${buildLocationQuery(loc)}&industry=${encodeURIComponent(industry)}${capParam}`;
+        const json = await fetchJson(url, { signal: activeController.signal });
         if (json.status !== "success") return;
 
+        hidePageStatus();
         baseData = json.data;
         const liveCap = getEnteredCapacity();
         if (liveCap && Math.abs(liveCap - baseData.inputs.connected_load_kw) > 0.01) {
@@ -117,7 +121,13 @@ async function loadFeasibilityAnalysis(loc) {
             renderFeasibilityDetails(baseData);
         }
     } catch (err) {
-        if (err.name !== "AbortError") console.error("Failed to run feasibility analysis", err);
+        if (err.name === "AbortError") return;
+        console.error("Failed to run feasibility analysis", err);
+        showPageError("Failed to calculate feasibility analysis right now.", () => loadFeasibilityAnalysis(loc));
+        const tbody = document.getElementById("sizes-table-body");
+        if (tbody && !baseData) {
+            tbody.innerHTML = `<tr><td colspan="8" style="text-align: center; color: var(--danger);">Could not load sizing options. Click Retry above.</td></tr>`;
+        }
     }
 }
 
@@ -153,11 +163,7 @@ function renderFeasibilityDetails(data) {
     document.getElementById("final-payback-val").textContent = (!isGridOnly && rec.payback_years !== null) ? `${rec.payback_years.toFixed(1)} Yrs` : "N/A";
     document.getElementById("final-co2-subtext").textContent = `CO2 avoided: ${(!isGridOnly && rec.annual_co2_offset_tonnes) ? rec.annual_co2_offset_tonnes.toFixed(1) : "0.0"} t/yr`;
     document.getElementById("final-rec-text").textContent = rec.summary;
-
-    let confClass = "badge-success";
-    if (rec.confidence === "Medium") confClass = "badge-info";
-    else if (rec.confidence === "Low") confClass = "badge-warning";
-    document.getElementById("feas-conf-badge").innerHTML = `<span class="badge ${confClass}">Confidence: ${rec.confidence}</span>`;
+    document.getElementById("feas-conf-badge").innerHTML = renderConfidenceBadge(rec.confidence);
 
     document.getElementById("sizes-table-body").innerHTML = ["25", "50", "75", "100"].map((key) => {
         const s = sizes[key];

@@ -1,12 +1,15 @@
 # Solar generation deviation analysis service.
 
 import os
+import threading
 from datetime import datetime
 import pandas as pd
 from config import ASSUMPTIONS, DATA_DIR
-from model_service import predict_ac_power
+from model_service import predict_ac_power, predict_ac_power_batch
 
 _cached_test_df = None
+_replay_lock = threading.Lock()
+_replay_cache = {}
 
 
 def classify_deviation(actual, predicted, threshold, irradiation):
@@ -75,21 +78,36 @@ def _get_test_daytime_df():
 
 
 def run_deviation_replay(limit=60):
+    with _replay_lock:
+        cached = _replay_cache.get(limit)
+        if cached is not None:
+            return {
+                **cached,
+                "summary": dict(cached["summary"]),
+                "records": list(cached["records"]),
+            }
+
     daytime_all = _get_test_daytime_df()
     if daytime_all is None:
         return {"error": "Dataset file combined_merged.csv not found", "records": []}
 
     threshold = ASSUMPTIONS.get("deviation_threshold_kw", 1321.80)
-    daytime = daytime_all.head(limit)
+    rows = daytime_all.head(limit).to_dict("records")
+
+    # Batch predict all replay rows in one call so chart load stays instant.
+    batch_inputs = [
+        (r["DATE_TIME"], float(r["AMBIENT_TEMPERATURE"]), float(r["MODULE_TEMPERATURE"]), float(r["IRRADIATION"]))
+        for r in rows
+    ]
+    preds = predict_ac_power_batch(batch_inputs)
 
     records = []
     counts = {"Normal": 0, "Unusual underperformance": 0, "Unusual overperformance": 0, "Possible sensor issue": 0}
 
-    for _, row in daytime.iterrows():
-        ts = row["DATE_TIME"]
-        irrad = float(row["IRRADIATION"])
-        actual = float(row["AC_POWER"])
-        pred = predict_ac_power(ts, float(row["AMBIENT_TEMPERATURE"]), float(row["MODULE_TEMPERATURE"]), irrad)
+    for r, pred in zip(rows, preds):
+        ts = r["DATE_TIME"]
+        irrad = float(r["IRRADIATION"])
+        actual = float(r["AC_POWER"])
         status, dev, _ = classify_deviation(actual, pred, threshold, irrad)
         counts[status] += 1
 
@@ -106,7 +124,7 @@ def run_deviation_replay(limit=60):
         })
 
     unusual_total = counts["Unusual underperformance"] + counts["Unusual overperformance"] + counts["Possible sensor issue"]
-    return {
+    result = {
         "threshold_kw": threshold,
         "total_records_replayed": len(records),
         "summary": {
@@ -118,4 +136,11 @@ def run_deviation_replay(limit=60):
         },
         "source_label": "HISTORICAL API",
         "records": records,
+    }
+    with _replay_lock:
+        _replay_cache[limit] = result
+    return {
+        **result,
+        "summary": dict(result["summary"]),
+        "records": list(result["records"]),
     }
